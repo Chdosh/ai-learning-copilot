@@ -216,6 +216,7 @@ class AppSettings:
     current_context_id: int | None = None
     result_font_size: int = DEFAULT_RESULT_FONT_SIZE
     show_float_bar: bool = True
+    theme_mode: str = "light"
     bar_x: int | None = None
     bar_y: int | None = None
     bar_w: int | None = None
@@ -245,6 +246,8 @@ class AppSettings:
             except (TypeError, ValueError):
                 return None
 
+        raw_theme = (values.get("theme_mode") or "light").strip().lower()
+        theme_mode = raw_theme if raw_theme in ("light", "dark") else "light"
         return cls(
             base_url=values.get("base_url") or os.environ.get("OPENAI_BASE_URL", DEFAULT_BASE_URL),
             model=values.get("model") or os.environ.get("OPENAI_MODEL", DEFAULT_MODEL),
@@ -255,6 +258,7 @@ class AppSettings:
             current_context_id=current_context_id,
             result_font_size=result_font_size,
             show_float_bar=(values.get("show_float_bar", "true").lower() != "false"),
+            theme_mode=theme_mode,
             bar_x=_optional_int("bar_x"),
             bar_y=_optional_int("bar_y"),
             bar_w=_optional_int("bar_w"),
@@ -273,6 +277,7 @@ class AppSettings:
             "current_context_id": "" if self.current_context_id is None else str(self.current_context_id),
             "result_font_size": str(self.result_font_size),
             "show_float_bar": "true" if self.show_float_bar else "false",
+            "theme_mode": self.theme_mode if self.theme_mode in ("light", "dark") else "light",
             "bar_x": "" if self.bar_x is None else str(self.bar_x),
             "bar_y": "" if self.bar_y is None else str(self.bar_y),
             "bar_w": "" if self.bar_w is None else str(self.bar_w),

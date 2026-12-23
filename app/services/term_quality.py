@@ -40,10 +40,59 @@ BASIC_WORDS: frozenset[str] = frozenset({
     "main", "test", "file_path", "true", "false", "none", "null",
 })
 
+# 真实库中高频出现的许可证样板 / 泛界面噪声词（非技术学习概念）
+NOISE_TERMS: frozenset[str] = frozenset({
+    "mit license", "apache license", "bsd license", "gpl", "lgpl",
+    "as is", "copyright", "copyright (c)", "all rights reserved",
+    "warranty", "liability", "permission", "software", "notice",
+    "settings", "options", "cancel", "confirm", "submit", "loading",
+    "untitled", "example", "sample", "demo", "todo", "note", "notes",
+    "ok", "yes", "no", "help", "about", "menu", "search",
+})
+
 
 def is_pure_stopword(term: str) -> bool:
     """Return True when the term is a pure function word and never worth keeping."""
     return (term or "").strip().casefold() in PURE_STOPWORDS
+
+
+def is_noise_term(
+    term: str,
+    ignored_terms: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """常见样板噪声词或用户已屏蔽词。"""
+    normalized = (term or "").strip().casefold()
+    if not normalized:
+        return True
+    return (
+        normalized in PURE_STOPWORDS
+        or normalized in NOISE_TERMS
+        or normalized in ignored_terms
+    )
+
+
+def noise_reason(
+    term: str,
+    *,
+    explanation: str = "",
+    favorite: bool = False,
+    user_edited: bool = False,
+    occurrences: int = 0,
+    ignored_terms: set[str] | frozenset[str] = frozenset(),
+) -> str:
+    """返回该词条被体检标为疑似噪声的理由；非噪声返回空字符串。"""
+    if favorite or user_edited:
+        return ""
+    normalized = (term or "").strip().casefold()
+    if not normalized:
+        return "空词条"
+    if normalized in ignored_terms:
+        return "已在忽略词表中"
+    if normalized in PURE_STOPWORDS or normalized in NOISE_TERMS:
+        return "常见许可或通用界面噪声词"
+    if not (explanation or "").strip() and occurrences <= 1:
+        return "缺少解释且仅出现 1 次"
+    return ""
 
 
 def classify_difficulty(term: str) -> str:

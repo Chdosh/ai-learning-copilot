@@ -6,17 +6,25 @@ from datetime import date, timedelta
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QPushButton
 
 import app.ui.main_window as main_window_module
+import app.ui.workers as workers_module
 from app.services.history_store import HistoryStore
-from app.services.knowledge_base import KnowledgeBase, KnowledgeIngest
+from app.services.knowledge_base import (
+    KnowledgeBase,
+    KnowledgeIngest,
+    SaveTermCommand,
+    format_recalled_context,
+)
 from app.services.settings import DEFAULT_CLIPBOARD_HOTKEY, AppSettings, SettingsService
 from app.ui.learning_page import LearningPage
-from app.ui.result_window import ResultWindow
+from app.ui.result_window import BAR_WIDTH, ResultWindow
 from app.ui.review import ReviewDialog
 from app.ui.statistics_widgets import ActivitySparkline, recent_daily_series
-from app.ui.theme import NavButton, ToggleSwitch
+from app.ui.theme import NavButton, ToggleSwitch, get_theme_mode, set_theme_mode
 
 
 def _build_main_window(tmp_path, monkeypatch):
@@ -269,3 +277,251 @@ def test_statistics_growth_metrics_and_main_window_usability(tmp_path, monkeypat
 
     window.close()
     app.processEvents()
+
+
+def test_personal_memory_recall_and_worker_injection(tmp_path, monkeypatch) -> None:
+    store = HistoryStore(tmp_path / "app.db")
+    kb = KnowledgeBase(store)
+    past_cap = store.save_capture(
+        image_path="",
+        source_text="RuntimeError: CUDA out of memory when allocating tensor batch",
+        translation="显存不足",
+        explanation="降低 batch size 或开启梯度累积可缓解显存不足。",
+        category="报错",
+        domain="编程",
+    )
+    res = kb.ingest(
+        KnowledgeIngest(
+            capture_id=past_cap,
+            terms=[
+                {
+                    "term": "Gradient Accumulation",
+                    "chinese_name": "梯度累积",
+                    "beginner_explanation": "多步小批次累加梯度再更新参数。",
+                }
+            ],
+            domain="编程",
+        )
+    )
+    kb.set_favorite(res.term_ids[0], favorite=True)
+
+    recalled = kb.recall_for_text(
+        "RuntimeError: CUDA out of memory when allocating batch during Gradient Accumulation",
+        current_domain="编程",
+    )
+    assert recalled
+    assert any(m.kind == "term" and m.term_id == res.term_ids[0] for m in recalled)
+    assert any(m.kind == "capture" and m.capture_id == past_cap for m in recalled)
+    context_text = format_recalled_context(recalled)
+    assert "用户已学关联" in context_text
+    assert "Gradient Accumulation" in context_text
+
+    seen_context: list[str] = []
+
+    class _FakeClient:
+        def __init__(self, settings) -> None:
+            seen_context.append(settings.context_block)
+
+        def stream_explain(self, source_text: str):
+            yield (
+                '{"translation":"梯度累积阶段显存不足",'
+                '"explanation":"可以减小 micro batch。",'
+                '"terms":[],"tags":["报错"],"learning_tip":""}'
+            )
+
+    monkeypatch.setattr(workers_module, "AIClient", _FakeClient)
+    worker = workers_module.CaptureStreamWorker(
+        image_path="",
+        settings=AppSettings(api_key="k", base_url="http://x", model="m"),
+        ocr_service=None,
+        history_store=store,
+        source_text="CUDA out of memory during Gradient Accumulation step",
+    )
+    payloads: list[dict] = []
+    worker.completed.connect(payloads.append)
+    worker.run()
+
+    assert seen_context and "用户已学关联" in seen_context[0]
+    assert payloads and payloads[0]["recalled_memories"]
+
+
+def test_noise_term_lint_and_ignore_list(tmp_path) -> None:
+    store = HistoryStore(tmp_path / "app.db")
+    kb = KnowledgeBase(store)
+    cid = store.save_capture(
+        image_path="",
+        source_text="MIT License AS IS Shader",
+        translation="",
+        explanation="",
+        domain="编程",
+    )
+    res = kb.ingest(
+        KnowledgeIngest(
+            capture_id=cid,
+            terms=[
+                {"term": "MIT License", "chinese_name": "MIT许可", "beginner_explanation": "开源协议"},
+                {"term": "AS IS", "chinese_name": "按原样", "beginner_explanation": "免责声明"},
+                {"term": "Settings", "chinese_name": "设置", "beginner_explanation": "配置页面"},
+                {"term": "Shader", "chinese_name": "着色器", "beginner_explanation": "GPU 渲染程序"},
+            ],
+            domain="编程",
+        )
+    )
+    # 保护收藏项和手工编辑项
+    kb.set_favorite(res.term_ids[1], favorite=True)  # AS IS 收藏
+    kb.save_term(
+        SaveTermCommand(
+            term="Settings",
+            chinese_name="自定义设置",
+            beginner_explanation="手工修改过",
+            examples=[],
+            term_id=res.term_ids[2],
+            domain="编程",
+        )
+    )
+
+    candidates = kb.scan_noise_terms()
+    candidate_names = {term.term for term, _reason in candidates}
+    assert "MIT License" in candidate_names
+    assert "AS IS" not in candidate_names
+    assert "Settings" not in candidate_names
+    assert "Shader" not in candidate_names
+
+    mit_id = next(term.id for term, _ in candidates if term.term == "MIT License")
+    removed = kb.cleanup_noise_terms([mit_id], remember_ignore=True)
+    assert removed == 1
+    assert "mit license" in kb.ignored_terms()
+    assert kb.get_term(mit_id) is None
+
+    # 再次提取时，已加入忽略词表的词不会再落库
+    res2 = kb.ingest(
+        KnowledgeIngest(
+            capture_id=cid,
+            terms=[{"term": "MIT License", "chinese_name": "MIT许可", "beginner_explanation": "开源协议"}],
+            domain="编程",
+        )
+    )
+    assert res2.term_ids == []
+
+
+def test_result_window_m2_interactions_and_bar_geometry() -> None:
+    app = QApplication.instance() or QApplication([])
+    window = ResultWindow()
+    recalled_terms: list[int] = []
+    recalled_captures: list[int] = []
+    followups: list[tuple[str, str, str]] = []
+    monitored: list[bool] = []
+    window.open_recalled_term.connect(recalled_terms.append)
+    window.open_recalled_capture.connect(recalled_captures.append)
+    window.request_followup.connect(lambda s, q, m: followups.append((s, q, m)))
+    window.clipboard_monitor_toggled.connect(monitored.append)
+
+    # 验证浮动条收起状态仍严格遵守 BAR_WIDTH == 170 且高度 <= 60
+    window.set_bar_mode(True)
+    window.set_expanded(False)
+    window.show()
+    app.processEvents()
+    assert window.width() == BAR_WIDTH == 170
+    assert window.height() <= 60
+
+    window.set_result(
+        {
+            "capture_id": 9,
+            "source_text": "Multi-Head Attention",
+            "translation": "多头注意力",
+            "explanation": "并行提取多个表示子空间的信息。",
+            "terms": [],
+            "persisted_terms": [],
+            "recalled_memories": [
+                {"kind": "term", "label": "★ Attention", "summary": "注意力", "term_id": 5, "capture_id": None},
+                {"kind": "capture", "label": "历史记录：Transformer", "summary": "相似历史", "term_id": None, "capture_id": 3},
+            ],
+        }
+    )
+    app.processEvents()
+
+    assert not window.recalled_bar.isHidden()
+    assert not window.quick_followup_bar.isHidden()
+
+    # 点击关联已学胶囊
+    recalled_buttons = window.recalled_bar.findChildren(QPushButton)
+    assert len(recalled_buttons) == 2
+    recalled_buttons[0].click()
+    recalled_buttons[1].click()
+    assert recalled_terms == [5]
+    assert recalled_captures == [3]
+
+    # 点击快捷追问胶囊
+    window._quick_followup_buttons[0].click()
+    assert len(followups) == 1
+    assert followups[0][0] == "Multi-Head Attention"
+
+    # 复制原文 / 复制译文
+    window._copy_source_text()
+    assert QApplication.clipboard().text() == "Multi-Head Attention"
+    window._copy_translation()
+    assert QApplication.clipboard().text() == "多头注意力"
+
+    # 剪贴板监听按钮切换
+    window.monitor_button.click()
+    assert monitored == [True]
+
+    # 浮动条展开态按 Esc 仅收起（不关闭）
+    esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    window.keyPressEvent(esc)
+    app.processEvents()
+    assert window.isVisible()
+    assert not window._expanded
+    assert window.width() == BAR_WIDTH
+
+    window.force_close()
+    app.processEvents()
+
+
+def test_clipboard_monitor_and_live_dark_theme_switching(tmp_path, monkeypatch) -> None:
+    app, store, window = _build_main_window(tmp_path, monkeypatch)
+    try:
+        # 剪贴板监听开启与防重复触发
+        triggered: list[str] = []
+        monkeypatch.setattr(window, "explain_text_input", triggered.append)
+        QApplication.clipboard().setText("initial clipboard")
+        window._set_clipboard_monitor(True)
+        # 相同内容不重复触发
+        window._trigger_monitored_clipboard()
+        assert triggered == []
+        # 新内容触发解释
+        QApplication.clipboard().setText("Gradient clipping prevents exploding gradients")
+        window._trigger_monitored_clipboard()
+        assert triggered == ["Gradient clipping prevents exploding gradients"]
+        # 关闭后不再触发
+        window._set_clipboard_monitor(False)
+        QApplication.clipboard().setText("Another copied sentence")
+        window._trigger_monitored_clipboard()
+        assert len(triggered) == 1
+
+        # 浅色 / 深色双主题实时切换与持久化
+        assert get_theme_mode() == "light"
+        window.apply_theme_mode("dark", persist=True)
+        app.processEvents()
+        assert get_theme_mode() == "dark"
+        assert SettingsService(store).load().theme_mode == "dark"
+        assert window.dark_mode_switch.isChecked()
+        assert window.theme_toggle_button.text() == "浅"
+
+        # 深色模式下全页离屏绘制 smoke
+        for page_index in range(window.pages.count()):
+            window._switch_page(page_index)
+            app.processEvents()
+            assert not window.grab().isNull()
+
+        # 切回浅色模式
+        window.toggle_theme_mode()
+        app.processEvents()
+        assert get_theme_mode() == "light"
+        assert SettingsService(store).load().theme_mode == "light"
+        assert not window.dark_mode_switch.isChecked()
+        assert window.theme_toggle_button.text() == "深"
+    finally:
+        set_theme_mode("light")
+        window.close()
+        app.processEvents()

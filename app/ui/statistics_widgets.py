@@ -17,17 +17,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from app.ui.theme import (
-    BORDER_LIGHT,
-    CARD,
-    CHART_CATEGORICAL,
-    CHART_HEAT_LEVELS,
-    MUTED,
-    PRIMARY,
-    PRIMARY_SOFT,
-    TEXT,
-    TEXT_SECONDARY,
-)
+from app.ui import theme as _theme
 
 CELL = 13          # 热力图格子边长
 GAP = 3            # 格子间距
@@ -98,7 +88,7 @@ class _EmptyHintMixin:
     def _paint_empty_hint(self, painter: QPainter, hint: str) -> bool:
         if self.data:
             return False
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         f = painter.font()
         f.setPixelSize(12)
         painter.setFont(f)
@@ -156,7 +146,7 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
         today = date.today()
 
         # 星期标签（一/三/五/日）
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         f = painter.font()
         f.setPixelSize(11)
         painter.setFont(f)
@@ -175,7 +165,7 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
             if day is None:
                 continue
             if day.day <= 7 and col - last_month_col >= 2:
-                painter.setPen(QColor(MUTED))
+                painter.setPen(QColor(_theme.MUTED))
                 painter.drawText(
                     QRectF(self._cell_rect(col, 0).left(), 0, PITCH * 2, LABEL_H),
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -190,11 +180,11 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
                 if day is None:  # 未来日期不画
                     continue
                 count = self.data.get(day.isoformat(), 0)
-                color = QColor(CHART_HEAT_LEVELS[heat_level(count, max_count)])
+                color = QColor(_theme.CHART_HEAT_LEVELS[heat_level(count, max_count)])
                 if day == today and count == 0:
-                    color = QColor(BORDER_LIGHT)  # 今天稍亮于空格子
+                    color = QColor(_theme.BORDER_LIGHT)  # 今天稍亮于空格子
                 if self._hover_day == day:
-                    painter.setPen(QPen(QColor(TEXT), 1))
+                    painter.setPen(QPen(QColor(_theme.TEXT), 1))
                 else:
                     painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(color)
@@ -204,17 +194,17 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
         legend_y = LABEL_H + 7 * PITCH + 4
         squares_w = PITCH * 5 - GAP
         x = self.width() - 4 - squares_w - 40
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         painter.drawText(QRectF(x, legend_y + 1, 16, CELL),
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "少")
         square_x = x + 20
         for level in range(5):
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(CHART_HEAT_LEVELS[level]))
+            painter.setBrush(QColor(_theme.CHART_HEAT_LEVELS[level]))
             painter.drawRoundedRect(
                 QRectF(square_x + level * PITCH, legend_y, CELL, CELL), 3, 3
             )
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         painter.drawText(QRectF(square_x + squares_w + 6, legend_y + 1, 16, CELL),
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "多")
         painter.end()
@@ -274,18 +264,18 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
         start_angle = 90 * 16
         for index, (_, value) in enumerate(self.slices):
             span = int(value / total * 360 * 16)
-            color = QColor(CHART_CATEGORICAL[min(index, len(CHART_CATEGORICAL) - 1)])
+            color = QColor(_theme.CHART_CATEGORICAL[min(index, len(_theme.CHART_CATEGORICAL) - 1)])
             painter.setBrush(color)
-            painter.setPen(QPen(QColor(CARD), 2))  # 白色分隔缝
+            painter.setPen(QPen(QColor(_theme.CARD), 2))  # 分隔缝
             painter.drawPie(ring_rect, start_angle, -span)
             start_angle -= span
 
         # 中心挖空 + 总数
         center = ring_rect.center()
-        painter.setBrush(QColor(CARD))
+        painter.setBrush(QColor(_theme.CARD))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(center, hole / 2, hole / 2)
-        painter.setPen(QColor(TEXT))
+        painter.setPen(QColor(_theme.TEXT))
         f = painter.font()
         f.setPixelSize(18)
         f.setBold(True)
@@ -295,7 +285,7 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
             Qt.AlignmentFlag.AlignCenter,
             str(total),
         )
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         f.setPixelSize(11)
         f.setBold(False)
         painter.setFont(f)
@@ -310,12 +300,12 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
         row_h = 24
         y = (self.height() - len(self.slices) * row_h) / 2
         for index, (name, value) in enumerate(self.slices):
-            color = CHART_CATEGORICAL[min(index, len(CHART_CATEGORICAL) - 1)]
+            color = _theme.CHART_CATEGORICAL[min(index, len(_theme.CHART_CATEGORICAL) - 1)]
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(color))
             painter.drawRoundedRect(QRectF(legend_x, y + 5, 10, 10), 3, 3)
             percent = round(value / total * 100)
-            painter.setPen(QColor(TEXT_SECONDARY))
+            painter.setPen(QColor(_theme.TEXT_SECONDARY))
             f.setPixelSize(12)
             painter.setFont(f)
             name_text = painter.fontMetrics().elidedText(
@@ -323,7 +313,7 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
             )
             painter.drawText(QRectF(legend_x + 16, y, 96, 20),
                              Qt.AlignmentFlag.AlignVCenter, name_text)
-            painter.setPen(QColor(MUTED))
+            painter.setPen(QColor(_theme.MUTED))
             painter.drawText(
                 QRectF(legend_x + 114, y, self.width() - legend_x - 120, 20),
                 Qt.AlignmentFlag.AlignVCenter,
@@ -369,7 +359,7 @@ class ActivitySparkline(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self._series or all(v == 0 for _, v in self._series):
-            painter.setPen(QColor(MUTED))
+            painter.setPen(QColor(_theme.MUTED))
             font = painter.font()
             font.setPixelSize(12)
             painter.setFont(font)
@@ -393,9 +383,9 @@ class ActivitySparkline(QWidget):
         area.closeSubpath()
 
         gradient = QLinearGradient(0, 8, 0, baseline_y)
-        top_color = QColor(PRIMARY)
-        top_color.setAlpha(68)
-        bottom_color = QColor(PRIMARY_SOFT)
+        top_color = QColor(_theme.PRIMARY)
+        top_color.setAlpha(78)
+        bottom_color = QColor(_theme.PRIMARY_SOFT)
         bottom_color.setAlpha(6)
         gradient.setColorAt(0.0, top_color)
         gradient.setColorAt(1.0, bottom_color)
@@ -404,7 +394,7 @@ class ActivitySparkline(QWidget):
         painter.setBrush(gradient)
         painter.drawPath(area)
 
-        pen = QPen(QColor(PRIMARY), 2.0)
+        pen = QPen(QColor(_theme.PRIMARY), 2.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
@@ -413,8 +403,8 @@ class ActivitySparkline(QWidget):
 
         if self._hover_index is not None and 0 <= self._hover_index < len(points):
             pt = points[self._hover_index]
-            painter.setPen(QPen(QColor(CARD), 2.0))
-            painter.setBrush(QColor(PRIMARY))
+            painter.setPen(QPen(QColor(_theme.CARD), 2.0))
+            painter.setBrush(QColor(_theme.PRIMARY))
             painter.drawEllipse(pt, 4.5, 4.5)
         painter.end()
 

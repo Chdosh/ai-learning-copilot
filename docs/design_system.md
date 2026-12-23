@@ -36,6 +36,18 @@
 | `WARNING` / `WARNING_SOFT` | `#B45309` / `#FEF3C7` | — | 方向冲突轻提示胶囊 |
 | `DANGER` / `DANGER_SOFT` | `#DC2626` / `#FEF2F2` | 4.0:1 | 唯一危险色，只用于删除与遗忘提示 |
 
+### 1.1 深色主题色板（FlClash Dark）
+
+通过 `set_theme_mode("dark")` 运行时切换，所有页面（含主窗体、悬浮窗、独立弹窗、图表与 Win11 标题栏）实时重绘，无需重启：
+
+| Token | 深色值 | 用途 |
+|---|---|---|
+| `BG` / `SIDEBAR_BG` / `CARD` | `#11141B` / `#161B24` / `#1B212C` | 深蓝灰三层表面层级（画布 → 侧栏 → 卡片） |
+| `SURFACE_MUTED` / `SURFACE_HOVER` | `#232A37` / `#2B3444` | 输入框、次级按钮、悬停反馈 |
+| `TEXT` / `TEXT_SECONDARY` / `MUTED` | `#F3F5F8` / `#C9D2E0` / `#8B97AA` | 柔和冷白文字层级，长阅读不刺眼 |
+| `PRIMARY` / `PRIMARY_SOFT` | `#3B9BFF` / `#1A2E47` | 暗底高对比电光蓝 + 深蓝柔底胶囊 |
+| `SUCCESS` / `WARNING` / `DANGER` | `#4ADE80` / `#FBBF24` / `#F87171` | 暗底语义色（各自配暗调柔彩底） |
+
 规则：悬停/按下/禁用/选中四个状态色的明度关系**全局固定**（hover 亮于常态、pressed 深于常态、disabled 灰、selected 浅底），任何按钮不得另起一套。
 
 ---

@@ -74,40 +74,19 @@ from app.ui.statistics_widgets import (
     CategoryDonut,
     learning_streak,
 )
+from app.ui import theme as _theme
 from app.ui.theme import (
-    APP_STYLE,
-    BG,
-    BORDER_LIGHT,
-    CARD,
-    CARD_BORDER,
     ChevronComboBox,
-    DANGER,
-    DISABLED,
-    FONT_BODY,
-    FONT_HEADING,
-    FONT_MICRO,
-    FONT_TITLE,
-    MUTED,
     NavButton,
-    PRIMARY,
-    PRIMARY_DARK,
-    PRIMARY_SOFT,
-    RADIUS_MD,
-    RADIUS_SM,
-    SIDEBAR_BG,
-    SUCCESS,
-    SURFACE_MUTED,
-    TEXT,
-    TEXT_SECONDARY,
     ToggleSwitch,
     UI_FONT_FAMILIES,
     apply_primary_button_style,
-    badge_qss,
+    build_app_style,
     create_card,
     ensure_label_backgrounds_transparent,
-    nav_qss,
-    overlay_scrollbar_qss,
+    get_theme_mode,
     section_title,
+    set_theme_mode,
 )
 from app.ui.workbench import WorkbenchPage
 from app.ui.workers import CaptureStreamWorker, FollowupWorker, UpdateCheckWorker, UpdateDownloadWorker
@@ -171,6 +150,7 @@ class MainWindow(QMainWindow):
         self.knowledge_base = KnowledgeBase(self.history_store)
         self.settings_service = SettingsService(self.history_store)
         self.settings = self.settings_service.load()
+        set_theme_mode(self.settings.theme_mode)
         self.ocr_service = OCRService()
         self.hotkey_manager: HotkeyManager | None = None
         self.tray: QSystemTrayIcon | None = None
@@ -196,6 +176,12 @@ class MainWindow(QMainWindow):
         self.ui_font_size = 11
         self._hotkey_error = ""
         self._ocr_status = None
+        self._clipboard_monitor_enabled = False
+        self._last_monitored_text = ""
+        self._clipboard_debounce = QTimer(self)
+        self._clipboard_debounce.setSingleShot(True)
+        self._clipboard_debounce.setInterval(260)
+        self._clipboard_debounce.timeout.connect(self._trigger_monitored_clipboard)
 
         self.result_window = ResultWindow(font_size=self.settings.result_font_size)
         self.result_window.request_followup.connect(self.ask_followup)
@@ -209,6 +195,12 @@ class MainWindow(QMainWindow):
         self.result_window.size_reset.connect(self._clear_bar_size)
         self.result_window.toggle_term_favorite.connect(self._on_result_toggle_term_favorite)
         self.result_window.switch_direction_and_retry.connect(self._on_switch_direction_and_retry)
+        self.result_window.clipboard_monitor_toggled.connect(self._set_clipboard_monitor)
+        self.result_window.open_recalled_term.connect(self._show_and_open_term)
+        self.result_window.open_recalled_capture.connect(self._show_and_open_capture)
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.dataChanged.connect(self._on_clipboard_changed)
         if self.settings.bar_w is not None and self.settings.bar_h is not None:
             self.result_window.set_manual_size(self.settings.bar_w, self.settings.bar_h)
 
@@ -619,6 +611,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def save_settings(self) -> None:
+        theme_mode = "dark" if self.dark_mode_switch.isChecked() else "light"
         self.settings = AppSettings(
             api_key=self.api_key_input.text().strip(),
             base_url=self.base_url_input.text().strip(),
@@ -634,8 +627,10 @@ class MainWindow(QMainWindow):
             bar_y=self.settings.bar_y,
             bar_w=self.settings.bar_w,
             bar_h=self.settings.bar_h,
+            theme_mode=theme_mode,
         )
         self.settings_service.save(self.settings)
+        self.apply_theme_mode(theme_mode, persist=False)
         self._apply_float_bar_setting()
         self._start_hotkey()
         self.refresh_ocr_status()
@@ -659,7 +654,6 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(128)
-        sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {SIDEBAR_BG}; border: none; }}")
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(10, 14, 10, 12)
         sidebar_layout.setSpacing(6)
@@ -690,49 +684,43 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(self.capture_sidebar_button)
 
         self.clipboard_sidebar_button = _ghost_button("解释剪贴板")
+        self.clipboard_sidebar_button.setObjectName("clipboardSidebarBtn")
         self.clipboard_sidebar_button.setFixedHeight(30)
         self.clipboard_sidebar_button.setToolTip("直接解释剪贴板中的文本，绕过 OCR（快捷键可配置）")
-        self.clipboard_sidebar_button.setStyleSheet(
-            f"QPushButton {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
-            f"border-radius: {RADIUS_MD}; padding: 4px 8px; color: {TEXT_SECONDARY}; "
-            f"font-size: {FONT_MICRO}; font-weight: 500; }}"
-            f"QPushButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; border-color: transparent; }}"
-        )
         self.clipboard_sidebar_button.clicked.connect(self.explain_clipboard)
         sidebar_layout.addWidget(self.clipboard_sidebar_button)
 
         font_row = QHBoxLayout()
         font_row.setContentsMargins(2, 2, 2, 0)
-        font_row.setSpacing(6)
+        font_row.setSpacing(5)
         smaller_font = _mini_button("A-")
         larger_font = _mini_button("A+")
-        smaller_font.setFixedHeight(28)
-        larger_font.setFixedHeight(28)
+        self.theme_toggle_button = _mini_button("浅" if get_theme_mode() == "dark" else "深")
+        self.theme_toggle_button.setToolTip(
+            "切换到浅色模式" if get_theme_mode() == "dark" else "切换到深色模式"
+        )
+        for btn in (smaller_font, larger_font, self.theme_toggle_button):
+            btn.setMinimumWidth(26)
+            btn.setMaximumWidth(40)
+            btn.setFixedHeight(28)
         smaller_font.clicked.connect(lambda: self.adjust_text_size(-1))
         larger_font.clicked.connect(lambda: self.adjust_text_size(1))
+        self.theme_toggle_button.clicked.connect(self.toggle_theme_mode)
         font_row.addWidget(smaller_font, 1)
         font_row.addWidget(larger_font, 1)
+        font_row.addWidget(self.theme_toggle_button, 1)
         sidebar_layout.addLayout(font_row)
         sidebar_layout.addStretch()
 
         stats_card = QFrame()
         stats_card.setObjectName("sidebarCard")
         stats_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        stats_card.setStyleSheet(
-            f"""
-            QFrame#sidebarCard {{
-                background: {CARD};
-                border: 1px solid {CARD_BORDER};
-                border-radius: {RADIUS_MD};
-            }}
-            """
-        )
         stats_grid = QGridLayout(stats_card)
         stats_grid.setContentsMargins(10, 8, 10, 8)
         stats_grid.setHorizontalSpacing(8)
         stats_grid.setVerticalSpacing(2)
         stats_title = QLabel("概览")
-        stats_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO}; font-weight: 600;")
+        stats_title.setProperty("role", "muted")
         stats_grid.addWidget(stats_title, 0, 0, 1, 2)
         self.sidebar_stat_labels: dict[str, QLabel] = {}
         stat_items = [
@@ -746,11 +734,9 @@ class MainWindow(QMainWindow):
             row = 1 + (index // 2) * 2
             column = index % 2
             value_label = QLabel("0")
-            value_label.setStyleSheet(
-                f"color: {TEXT}; font-size: {FONT_BODY}; font-weight: 700;"
-            )
+            value_label.setProperty("role", "statValue")
             caption = QLabel(label_text)
-            caption.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+            caption.setProperty("role", "statCaption")
             stats_grid.addWidget(value_label, row, column)
             stats_grid.addWidget(caption, row + 1, column)
             self.sidebar_stat_labels[key] = value_label
@@ -762,11 +748,8 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(0)
         main_layout.addWidget(self.pages, 1)
         self.status_label = QLabel("就绪")
+        self.status_label.setObjectName("statusBar")
         self.status_label.setFixedHeight(24)
-        self.status_label.setStyleSheet(
-            f"background: {BG}; color:{MUTED}; padding:0 16px; font-size: {FONT_MICRO}; "
-            f"border-top: 1px solid {BORDER_LIGHT};"
-        )
         main_layout.addWidget(self.status_label)
 
         shell_layout.addWidget(sidebar)
@@ -783,7 +766,7 @@ class MainWindow(QMainWindow):
             app.setFont(font)
         padding = max(3, self.ui_font_size - 7)
         self.setStyleSheet(
-            APP_STYLE
+            build_app_style()
             + f"""
             QWidget {{
                 font-size: {self.ui_font_size}px;
@@ -803,6 +786,49 @@ class MainWindow(QMainWindow):
             }}
             """
         )
+
+    def toggle_theme_mode(self) -> None:
+        target = "light" if get_theme_mode() == "dark" else "dark"
+        self.apply_theme_mode(target, persist=True)
+
+    def apply_theme_mode(self, mode: str, *, persist: bool = True) -> None:
+        normalized = set_theme_mode(mode)
+        self.settings.theme_mode = normalized
+        if persist:
+            self.history_store.set_setting("theme_mode", normalized)
+        is_dark = normalized == "dark"
+        if hasattr(self, "theme_toggle_button"):
+            self.theme_toggle_button.setText("浅" if is_dark else "深")
+            self.theme_toggle_button.setToolTip(
+                "切换到浅色模式" if is_dark else "切换到深色模式"
+            )
+        if hasattr(self, "dark_mode_switch"):
+            prev = self.dark_mode_switch.blockSignals(True)
+            self.dark_mode_switch.setChecked(is_dark)
+            self.dark_mode_switch.blockSignals(prev)
+        self._set_native_titlebar_color()
+        self._apply_text_size()
+        if hasattr(self, "overview_page"):
+            self.overview_page.refresh_theme()
+        if hasattr(self, "learning_page"):
+            self.learning_page.refresh_theme()
+        if hasattr(self, "workbench_page"):
+            self.workbench_page.refresh_theme()
+        if hasattr(self, "result_window"):
+            self.result_window.refresh_theme()
+        for combo_attr in ("terms_time_combo", "terms_domain_combo"):
+            combo = getattr(self, combo_attr, None)
+            if isinstance(combo, ChevronComboBox):
+                combo._apply_popup_palette()
+        for btn in getattr(self, "nav_buttons", ()):
+            btn.update()
+        for chart_attr in ("activity_sparkline", "activity_heatmap", "category_donut"):
+            chart = getattr(self, chart_attr, None)
+            if chart is not None:
+                chart.update()
+        self.refresh_ocr_status()
+        if hasattr(self, "status_label"):
+            self.status_label.setText("已切换为深色主题。" if is_dark else "已切换为浅色主题。")
 
     def _sync_terms_search_height(self) -> None:
         if not hasattr(self, "terms_search"):
@@ -881,21 +907,21 @@ class MainWindow(QMainWindow):
         table_header_row.setSpacing(8)
         table_header_row.addWidget(section_title("术语列表"))
         table_header_row.addStretch(1)
+        self.terms_lint_button = _ghost_button("清理噪声")
+        self.terms_lint_button.setToolTip("扫描许可样板、界面通用词和无解释低价值词条，勾选后批量清理并可屏蔽")
+        self.terms_lint_button.clicked.connect(self._open_noise_cleanup)
+        table_header_row.addWidget(self.terms_lint_button)
         table_layout.addLayout(table_header_row)
 
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
         self.terms_search = QLineEdit()
+        self.terms_search.setObjectName("termsSearch")
         self.terms_search.setPlaceholderText("搜索术语")
         self.terms_search.setMinimumWidth(84)
         self.terms_search.setMaximumWidth(150)
         self.terms_search.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self.terms_search.setStyleSheet(
-            f"QLineEdit {{ padding: 0 11px; border: 1px solid transparent; "
-            f"border-radius: {RADIUS_MD}; background: {SURFACE_MUTED}; color: {TEXT}; }}"
-            f"QLineEdit:focus {{ background: {CARD}; border-color: {PRIMARY}; }}"
         )
         self.terms_search.returnPressed.connect(self.refresh_terms)
         filter_row.addWidget(self.terms_search, 1)
@@ -927,35 +953,6 @@ class MainWindow(QMainWindow):
         self.terms_table.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.terms_table.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.terms_table.viewport().setStyleSheet("background: transparent; border: none;")
-        self.terms_table.setStyleSheet(
-            f"""
-            QTableWidget#termsTable {{
-                background: {CARD};
-                border: none;
-                gridline-color: transparent;
-                outline: 0;
-            }}
-            QTableWidget#termsTable::item {{
-                background: {CARD};
-                padding: 6px 7px;
-                border-bottom: 1px solid {BORDER_LIGHT};
-            }}
-            QTableWidget#termsTable::item:selected {{
-                background: {PRIMARY_SOFT};
-                color: {TEXT};
-            }}
-            QTableWidget#termsTable QHeaderView {{
-                background: {CARD};
-            }}
-            QTableWidget#termsTable QHeaderView::section {{
-                background: {CARD};
-                border: none;
-                border-bottom: 1px solid {BORDER_LIGHT};
-                padding: 4px 7px;
-                color: {MUTED};
-            }}
-            """
-        )
         self.terms_table.setHorizontalHeaderLabels(["术语", "领域", "中文名", "关键词", "次数", "收藏"])
         self.terms_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.terms_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -985,9 +982,6 @@ class MainWindow(QMainWindow):
         self.terms_table_viewport = self.terms_table.viewport()
         self.terms_overlay_scrollbar = QScrollBar(Qt.Orientation.Vertical, table_card)
         self.terms_overlay_scrollbar.setObjectName("termsOverlayScrollbar")
-        self.terms_overlay_scrollbar.setStyleSheet(
-            overlay_scrollbar_qss("termsOverlayScrollbar")
-        )
         self.terms_overlay_scrollbar.setProperty("active", False)
         self.terms_overlay_scrollbar.style().unpolish(self.terms_overlay_scrollbar)
         self.terms_overlay_scrollbar.style().polish(self.terms_overlay_scrollbar)
@@ -1020,7 +1014,7 @@ class MainWindow(QMainWindow):
         self.terms_prev_button.clicked.connect(lambda: self._terms_goto_page(self._terms_page - 1))
         table_bottom.addWidget(self.terms_prev_button)
         self.terms_page_label = QLabel("第 1/1 页")
-        self.terms_page_label.setStyleSheet(f"color:{MUTED};")
+        self.terms_page_label.setProperty("role", "muted")
         table_bottom.addWidget(self.terms_page_label)
         self.terms_next_button = _ghost_button("下一页")
         self.terms_next_button.clicked.connect(lambda: self._terms_goto_page(self._terms_page + 1))
@@ -1032,9 +1026,6 @@ class MainWindow(QMainWindow):
 
         detail_panel = QWidget()
         detail_panel.setObjectName("termDetailPanel")
-        detail_panel.setStyleSheet(
-            "QWidget#termDetailPanel { background: transparent; border: none; }"
-        )
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.setContentsMargins(4, 0, 0, 0)
         detail_layout.setSpacing(10)
@@ -1043,15 +1034,13 @@ class MainWindow(QMainWindow):
         term_header.setContentsMargins(0, 0, 0, 0)
         term_header.setSpacing(8)
         self.term_name_label = QLabel("选择术语")
-        self.term_name_label.setStyleSheet(f"font-size:{FONT_TITLE}; color:{TEXT};")
+        self.term_name_label.setProperty("role", "title")
         self.term_name_label.setWordWrap(True)
         self.term_domain_label = QLabel("-")
         self.term_domain_label.setObjectName("termDomainBadge")
+        self.term_domain_label.setProperty("badge", "primary")
         self.term_domain_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
-        )
-        self.term_domain_label.setStyleSheet(
-            f"QLabel#termDomainBadge {{ {badge_qss('primary')} }}"
         )
         term_header.addWidget(self.term_name_label, 1, Qt.AlignmentFlag.AlignBottom)
         term_header.addWidget(self.term_domain_label, 0, Qt.AlignmentFlag.AlignBottom)
@@ -1059,11 +1048,8 @@ class MainWindow(QMainWindow):
 
         # P1-C：排序理由（由 KnowledgeBase 生成，UI 只展示，不重算）
         self.term_reasons_label = QLabel("")
+        self.term_reasons_label.setObjectName("termReasonsLabel")
         self.term_reasons_label.setWordWrap(True)
-        self.term_reasons_label.setStyleSheet(
-            f"color:{PRIMARY_DARK}; background:{PRIMARY_SOFT}; border-radius:{RADIUS_SM}; "
-            "padding:4px 8px;"
-        )
         self.term_reasons_label.setVisible(False)
         detail_layout.addWidget(self.term_reasons_label)
         self.term_chinese_label = QLabel("中文名：-")
@@ -1081,13 +1067,6 @@ class MainWindow(QMainWindow):
         # design_system 6.3：解释 / 例子互斥阅读用 Tab，节省垂直空间
         self.term_detail_tabs = QTabWidget()
         self.term_detail_tabs.setDocumentMode(True)
-        self.term_detail_tabs.setStyleSheet(
-            f"""
-            QTabWidget::pane {{ border: none; }}
-            QTabBar::tab {{ padding: 5px 12px; color: {MUTED}; background: transparent; border: none; }}
-            QTabBar::tab:selected {{ color: {PRIMARY}; border-bottom: 2px solid {PRIMARY}; }}
-            """
-        )
         self.term_explanation_label = _readonly_box("完整解释")
         self.term_example_label = _readonly_box("当前例子")
         self.term_detail_tabs.addTab(self.term_explanation_label, "完整解释")
@@ -1100,16 +1079,10 @@ class MainWindow(QMainWindow):
 
         detail_layout.addWidget(_field_title("出处"))
         self.term_sources_list = QListWidget()
+        self.term_sources_list.setObjectName("termSourcesList")
         self.term_sources_list.setMaximumHeight(84)
         self.term_sources_list.setFrameShape(QFrame.Shape.NoFrame)
         self.term_sources_list.setToolTip("点击可跳转到该术语出现过的学习记录")
-        self.term_sources_list.setStyleSheet(
-            f"""
-            QListWidget {{ background: transparent; border: none; outline: 0; }}
-            QListWidget::item {{ padding: 4px 2px; color: {TEXT_SECONDARY}; }}
-            QListWidget::item:selected {{ background: {PRIMARY_SOFT}; color: {TEXT}; border-radius: 4px; }}
-            """
-        )
         self.term_sources_list.itemClicked.connect(self._on_term_source_clicked)
         detail_layout.addWidget(self.term_sources_list)
 
@@ -1407,7 +1380,7 @@ class MainWindow(QMainWindow):
         scroll.setStyleSheet("QScrollArea { background: transparent; }")
 
         content = QWidget()
-        content.setStyleSheet(f"background: {BG};")
+        content.setObjectName("pageCanvas")
         layout = QVBoxLayout(content)
         layout.setContentsMargins(20, 14, 20, 18)
         layout.setSpacing(12)
@@ -1416,7 +1389,7 @@ class MainWindow(QMainWindow):
         header.addWidget(_page_title("统计"))
         header.addStretch(1)
         self.stats_summary_label = QLabel("")
-        self.stats_summary_label.setStyleSheet(badge_qss("primary"))
+        self.stats_summary_label.setProperty("badge", "primary")
         header.addWidget(self.stats_summary_label)
         layout.addLayout(header)
 
@@ -1437,11 +1410,11 @@ class MainWindow(QMainWindow):
             card_l.setContentsMargins(14, 12, 14, 12)
             card_l.setSpacing(4)
             title_lbl = QLabel(title_text)
-            title_lbl.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO}; font-weight: 500;")
+            title_lbl.setProperty("role", "muted")
             val_lbl = QLabel("0")
-            val_lbl.setStyleSheet(f"color: {TEXT}; font-size: 22px; font-weight: 700;")
+            val_lbl.setProperty("role", "kpiValue")
             sub_lbl = QLabel("—")
-            sub_lbl.setStyleSheet(badge_qss(tone))
+            sub_lbl.setProperty("badge", tone)
             card_l.addWidget(title_lbl)
             card_l.addWidget(val_lbl)
             card_l.addWidget(sub_lbl, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1458,7 +1431,7 @@ class MainWindow(QMainWindow):
         trend_header.addWidget(_field_title("学习节奏（近 14 天）"))
         trend_header.addStretch(1)
         self.trend_peak_label = QLabel("")
-        self.trend_peak_label.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        self.trend_peak_label.setProperty("role", "muted")
         trend_header.addWidget(self.trend_peak_label)
         trend_layout.addLayout(trend_header)
         self.activity_sparkline = ActivitySparkline(days=14)
@@ -1528,8 +1501,8 @@ class MainWindow(QMainWindow):
         outer.setSpacing(0)
 
         settings_nav = QFrame()
+        settings_nav.setObjectName("settingsNav")
         settings_nav.setFixedWidth(232)
-        settings_nav.setStyleSheet(f"background: {BG};")
         nav_layout = QVBoxLayout(settings_nav)
         nav_layout.setContentsMargins(16, 28, 16, 16)
         nav_layout.setSpacing(4)
@@ -1621,13 +1594,13 @@ class MainWindow(QMainWindow):
         preset_row.addStretch(1)
         preset_layout.addLayout(preset_row)
         preset_note = QLabel("点击上方预设仅填入表单，确认 API Key 后点「保存设置」生效。")
-        preset_note.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+        preset_note.setProperty("role", "muted")
         preset_layout.addWidget(preset_note)
         layout.addWidget(preset_card)
 
         layout.addSpacing(4)
         local_title = QLabel("接入本地模型（Ollama 示例）")
-        local_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        local_title.setProperty("role", "secondary")
         layout.addWidget(local_title)
         local_steps = [
             "1. 安装 Ollama：https://ollama.com/download",
@@ -1639,7 +1612,7 @@ class MainWindow(QMainWindow):
         ]
         for step in local_steps:
             lbl = QLabel(step)
-            lbl.setStyleSheet(f"color:{MUTED};")
+            lbl.setProperty("role", "muted")
             lbl.setWordWrap(True)
             layout.addWidget(lbl)
         layout.addStretch()
@@ -1669,7 +1642,7 @@ class MainWindow(QMainWindow):
 
         self.ocr_status_label = QLabel("")
         self.ocr_status_label.setWordWrap(True)
-        self.ocr_status_label.setStyleSheet(f"color:{MUTED};")
+        self.ocr_status_label.setProperty("role", "muted")
         ocr_card = _settings_card(
             "RapidOCR 设置",
             [
@@ -1681,7 +1654,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(ocr_card)
 
         lang_title = QLabel("语言说明")
-        lang_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        lang_title.setProperty("role", "secondary")
         layout.addWidget(lang_title)
         lang_info = [
             "RapidOCR 使用内置中英文识别模型",
@@ -1690,7 +1663,7 @@ class MainWindow(QMainWindow):
         ]
         for info in lang_info:
             lbl = QLabel(f"• {info}")
-            lbl.setStyleSheet(f"color:{MUTED};")
+            lbl.setProperty("role", "muted")
             layout.addWidget(lbl)
         layout.addStretch()
 
@@ -1734,6 +1707,20 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(float_bar_card)
 
+        self.dark_mode_switch = ToggleSwitch("")
+        self.dark_mode_switch.setChecked(self.settings.theme_mode == "dark")
+        self.dark_mode_switch.toggled.connect(
+            lambda checked: self.apply_theme_mode("dark" if checked else "light", persist=True)
+        )
+        theme_card = _settings_card(
+            "外观主题",
+            [
+                ("深色模式", self.dark_mode_switch),
+            ],
+            "支持浅色 / 深色双主题实时切换，也可点击左侧栏底部的「深 / 浅」按钮一键切换。",
+        )
+        layout.addWidget(theme_card)
+
         layout.addStretch()
 
         footer = QHBoxLayout()
@@ -1767,7 +1754,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(save_card)
 
         export_title = QLabel("支持的导出格式")
-        export_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        export_title.setProperty("role", "secondary")
         layout.addWidget(export_title)
         exports = [
             ("Markdown (.md)", "历史记录完整导出，含原文/翻译/解释"),
@@ -1776,9 +1763,9 @@ class MainWindow(QMainWindow):
         for fmt, desc in exports:
             row = QHBoxLayout()
             fmt_lbl = QLabel(fmt)
-            fmt_lbl.setStyleSheet(" min-width:160px;")
+            fmt_lbl.setMinimumWidth(160)
             desc_lbl = QLabel(desc)
-            desc_lbl.setStyleSheet(f"color:{MUTED};")
+            desc_lbl.setProperty("role", "muted")
             row.addWidget(fmt_lbl)
             row.addWidget(desc_lbl, 1)
             layout.addLayout(row)
@@ -1837,7 +1824,7 @@ class MainWindow(QMainWindow):
             button.clicked.connect(handler)
             row.addWidget(button)
             desc_label = QLabel(desc)
-            desc_label.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+            desc_label.setProperty("role", "muted")
             desc_label.setWordWrap(True)
             row.addWidget(desc_label, 1)
             data_layout.addLayout(row)
@@ -1860,18 +1847,18 @@ class MainWindow(QMainWindow):
         about_layout.setSpacing(8)
 
         logo = QLabel("✧")
+        logo.setObjectName("aboutLogo")
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo.setStyleSheet(f"font-size:{FONT_HEADING}; color:{PRIMARY};")
         about_layout.addWidget(logo)
 
         name_lbl = QLabel("AI Learning Copilot")
+        name_lbl.setObjectName("aboutName")
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        name_lbl.setStyleSheet(f"font-size:{FONT_HEADING}; ")
         about_layout.addWidget(name_lbl)
 
         ver_lbl = QLabel(f"版本 {VERSION_LABEL}")
         ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver_lbl.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+        ver_lbl.setProperty("role", "muted")
         about_layout.addWidget(ver_lbl)
 
         desc_lbl = QLabel(
@@ -1880,20 +1867,20 @@ class MainWindow(QMainWindow):
         )
         desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setWordWrap(True)
-        desc_lbl.setStyleSheet(f"color:{MUTED}; line-height:1.5; padding: 8px 0;")
+        desc_lbl.setProperty("role", "muted")
         about_layout.addWidget(desc_lbl)
         update_card = _card()
         update_layout = QVBoxLayout(update_card)
         update_layout.setContentsMargins(16, 14, 16, 14)
         update_layout.setSpacing(6)
         update_title = QLabel("软件更新")
-        update_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        update_title.setProperty("role", "secondary")
         update_layout.addWidget(update_title)
 
         update_row = QHBoxLayout()
         self.update_status_label = QLabel("启动后自动检查最新稳定版")
         self.update_status_label.setWordWrap(True)
-        self.update_status_label.setStyleSheet(f"color:{MUTED};")
+        self.update_status_label.setProperty("role", "muted")
         update_row.addWidget(self.update_status_label, 1)
         self.update_check_button = _ghost_button("检查更新")
         self.update_check_button.clicked.connect(lambda: self.check_for_updates(True))
@@ -1905,7 +1892,7 @@ class MainWindow(QMainWindow):
         tech_layout = QVBoxLayout(tech_card)
         tech_layout.setContentsMargins(16, 16, 16, 16)
         tech_title = QLabel("技术栈")
-        tech_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        tech_title.setProperty("role", "secondary")
         tech_layout.addWidget(tech_title)
         techs = [
             "Python 3.11 + PySide6 (Qt for Python)",
@@ -1917,7 +1904,7 @@ class MainWindow(QMainWindow):
         ]
         for t in techs:
             lbl = QLabel(f"• {t}")
-            lbl.setStyleSheet(f"color:{MUTED};")
+            lbl.setProperty("role", "muted")
             tech_layout.addWidget(lbl)
         about_layout.addWidget(tech_card)
         layout.addWidget(about_card)
@@ -2005,9 +1992,9 @@ class MainWindow(QMainWindow):
         status = self.ocr_service.check_status()
         self._ocr_status = status
         if status.ok:
-            self.ocr_status_label.setStyleSheet(f"color: {SUCCESS}; ")
+            self.ocr_status_label.setStyleSheet(f"color: {_theme.SUCCESS};")
         else:
-            self.ocr_status_label.setStyleSheet(f"color: {DANGER}; ")
+            self.ocr_status_label.setStyleSheet(f"color: {_theme.DANGER};")
         details = [
             status.message,
             f"来源：{status.source or '无'}",
@@ -2094,7 +2081,47 @@ class MainWindow(QMainWindow):
         if not text:
             self.status_label.setText("剪贴板中没有可解释的文字。")
             return
+        self._last_monitored_text = text
         self.explain_text_input(text)
+
+    def _set_clipboard_monitor(self, enabled: bool) -> None:
+        self._clipboard_monitor_enabled = bool(enabled)
+        if enabled:
+            clipboard = QApplication.clipboard()
+            self._last_monitored_text = clipboard.text().strip() if clipboard is not None else ""
+            self.status_label.setText("已开启剪贴板监听：Ctrl+C 复制文本将自动解释。")
+        else:
+            self._clipboard_debounce.stop()
+            self.status_label.setText("已关闭剪贴板监听。")
+
+    def _on_clipboard_changed(self) -> None:
+        if not self._clipboard_monitor_enabled or self._capturing:
+            return
+        self._clipboard_debounce.start()
+
+    def _trigger_monitored_clipboard(self) -> None:
+        if not self._clipboard_monitor_enabled or self._capturing:
+            return
+        clipboard = QApplication.clipboard()
+        text = clipboard.text().strip() if clipboard is not None else ""
+        if not text or len(text) < 2 or len(text) > 4000:
+            return
+        if text == self._last_monitored_text:
+            return
+        # 避免悬浮窗内部“复制结果 / 复制原文 / 复制译文”自我循环触发
+        if self.result_window.isActiveWindow():
+            self._last_monitored_text = text
+            return
+        self._last_monitored_text = text
+        self.explain_text_input(text)
+
+    def _show_and_open_term(self, term_id: int) -> None:
+        self.show_normal()
+        self.open_term(term_id)
+
+    def _show_and_open_capture(self, capture_id: int) -> None:
+        self.show_normal()
+        self._open_capture(capture_id)
 
     def explain_text_input(self, source_text: str) -> None:
         cleaned = (source_text or "").strip()
@@ -2341,6 +2368,78 @@ class MainWindow(QMainWindow):
         self.refresh_terms()
         self.status_label.setText("术语已删除。")
 
+    def _open_noise_cleanup(self) -> None:
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        candidates = self.knowledge_base.scan_noise_terms()
+        if not candidates:
+            QMessageBox.information(
+                self,
+                "术语本很干净",
+                "未发现常见噪声词或无解释的低价值词条。",
+            )
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("术语本噪声体检")
+        dialog.setMinimumSize(460, 380)
+        dialog.setStyleSheet(build_app_style())
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        hint = QLabel(
+            f"扫描到 {len(candidates)} 个疑似噪声词条（已自动保护所有收藏与手工编辑过的术语）："
+        )
+        hint.setWordWrap(True)
+        hint.setProperty("role", "secondary")
+        layout.addWidget(hint)
+
+        list_widget = QListWidget()
+        list_widget.setStyleSheet(
+            f"QListWidget {{ background: {_theme.CARD}; border: 1px solid {_theme.CARD_BORDER}; "
+            f"border-radius: {_theme.RADIUS_MD}; padding: 4px; color: {_theme.TEXT}; }}"
+        )
+        for term, reason in candidates:
+            item = QListWidgetItem(f"{term.term}　—　{reason}")
+            item.setData(Qt.ItemDataRole.UserRole, term.id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            list_widget.addItem(item)
+        layout.addWidget(list_widget, 1)
+
+        remember_switch = ToggleSwitch("加入忽略词表（以后不再自动提取）")
+        remember_switch.setChecked(True)
+        layout.addWidget(remember_switch)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("清理选中")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        selected_ids = [
+            int(list_widget.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(list_widget.count())
+            if list_widget.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        if not selected_ids:
+            return
+        removed = self.knowledge_base.cleanup_noise_terms(
+            selected_ids,
+            remember_ignore=remember_switch.isChecked(),
+        )
+        self.refresh_terms()
+        self.learning_page.refresh()
+        self._refresh_sidebar_stats()
+        self.status_label.setText(f"已清理 {removed} 个噪声词条。")
+
 
     def _edit_selected_term(self) -> None:
         row = self.terms_table.currentRow()
@@ -2435,15 +2534,19 @@ class MainWindow(QMainWindow):
             from ctypes import wintypes
 
             hwnd = wintypes.HWND(int(self.winId()))
-            caption = ctypes.c_uint(colorref(SIDEBAR_BG))
+            dark_flag = ctypes.c_int(1 if get_theme_mode() == "dark" else 0)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, 20, ctypes.byref(dark_flag), ctypes.sizeof(dark_flag)
+            )
+            caption = ctypes.c_uint(colorref(_theme.SIDEBAR_BG))
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption)
             )
-            border = ctypes.c_uint(colorref(CARD))
+            border = ctypes.c_uint(colorref(_theme.CARD))
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 34, ctypes.byref(border), ctypes.sizeof(border)
             )
-            text = ctypes.c_uint(colorref(TEXT))
+            text = ctypes.c_uint(colorref(_theme.TEXT))
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 36, ctypes.byref(text), ctypes.sizeof(text)
             )
@@ -2517,7 +2620,7 @@ class MainWindow(QMainWindow):
 
 def _page() -> QWidget:
     page = QWidget()
-    page.setStyleSheet(f"background:{BG};")
+    page.setObjectName("pageCanvas")
     return page
 
 
@@ -2531,7 +2634,7 @@ def _card_title(text: str) -> QLabel:
 
 def _page_title(text: str) -> QLabel:
     label = QLabel(text)
-    label.setStyleSheet(f"font-size:{FONT_HEADING}; font-weight:700; color:{TEXT};")
+    label.setObjectName("pageTitle")
     return label
 
 
@@ -2541,23 +2644,21 @@ def _field_title(text: str) -> QLabel:
 
 def _readonly_box(placeholder: str) -> QTextEdit:
     box = QTextEdit()
+    box.setObjectName("readonlyBox")
     box.setReadOnly(True)
     box.setAcceptRichText(False)
     box.setPlaceholderText(placeholder)
     box.setFrameShape(QTextEdit.Shape.NoFrame)
     box.document().setDocumentMargin(0)
-    box.setStyleSheet(
-        f"QTextEdit {{ background: transparent; border: none; padding: 0; color: {TEXT_SECONDARY}; }}"
-    )
     box.setMinimumHeight(64)
     return box
 
 
 def _nav_button(text: str) -> QPushButton:
     button = QPushButton(text)
+    button.setObjectName("settingsNavBtn")
     button.setCheckable(True)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setStyleSheet(nav_qss())
     return button
 
 
@@ -2576,15 +2677,9 @@ def _ghost_button(text: str) -> QPushButton:
 
 def _page_nav_button(text: str) -> QPushButton:
     button = QPushButton(text)
+    button.setObjectName("pageNavBtn")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setFixedSize(28, 28)
-    button.setStyleSheet(
-        f"QPushButton {{ background:{SURFACE_MUTED}; border:none; "
-        f"border-radius:{RADIUS_SM}; padding:0; color:{TEXT_SECONDARY}; "
-        f'font-family:"Segoe UI", Arial, sans-serif; font-size:14px; font-weight:600; }}'
-        f"QPushButton:hover {{ background:{PRIMARY_SOFT}; color:{PRIMARY}; }}"
-        f"QPushButton:disabled {{ color:{DISABLED}; background:{SURFACE_MUTED}; }}"
-    )
     return button
 
 
@@ -2597,28 +2692,9 @@ def _danger_button(text: str) -> QPushButton:
 
 def _mini_button(text: str) -> QPushButton:
     button = QPushButton(text)
+    button.setObjectName("miniBtn")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setFixedSize(30, 30)
-    button.setStyleSheet(
-        f"""
-        QPushButton {{
-            background: {CARD};
-            border: 1px solid {CARD_BORDER};
-            border-radius: {RADIUS_SM};
-            padding: 0;
-            min-width: 0;
-            color: {TEXT_SECONDARY};
-            font-family: "Segoe UI", Arial, sans-serif;
-            font-size: 12px;
-            font-weight: 600;
-        }}
-        QPushButton:hover {{
-            background: {PRIMARY_SOFT};
-            border-color: transparent;
-            color: {PRIMARY};
-        }}
-        """
-    )
     return button
 
 
@@ -2633,13 +2709,13 @@ def _settings_card(title: str, rows: list[tuple[str, QWidget]], note: str = "") 
         row = QHBoxLayout()
         label = QLabel(label_text)
         label.setFixedWidth(128)
-        label.setStyleSheet(f"color:{TEXT_SECONDARY};")
+        label.setProperty("role", "secondary")
         row.addWidget(label)
         row.addWidget(field, 1)
         layout.addLayout(row)
     if note:
         note_label = QLabel(note)
-        note_label.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+        note_label.setProperty("role", "muted")
         note_label.setWordWrap(True)
         layout.addWidget(note_label)
     return card

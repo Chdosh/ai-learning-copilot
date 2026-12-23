@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
+import re
 from typing import Any
+
+from app.services.term_quality import PURE_STOPWORDS, noise_reason
 
 from app.services.history_store import (
     AccumulationAggregate,
@@ -217,6 +220,47 @@ class ReviewOutcome:
     lapses: int
 
 
+@dataclass(slots=True)
+class RecalledMemory:
+    """个人已学记忆召回项：用于新截图解释前的本地反哺与结果窗回链。"""
+
+    kind: str  # "term" | "capture"
+    label: str
+    summary: str
+    term_id: int | None = None
+    capture_id: int | None = None
+
+
+_ASCII_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{2,}")
+_CJK_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+
+def _extract_recall_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for match in _ASCII_TOKEN_RE.findall(text or ""):
+        low = match.casefold()
+        if low not in PURE_STOPWORDS:
+            tokens.add(low)
+    for match in _CJK_TOKEN_RE.findall(text or ""):
+        if match not in PURE_STOPWORDS:
+            tokens.add(match)
+    return tokens
+
+
+def format_recalled_context(memories: list[RecalledMemory]) -> str:
+    """把召回的已学记忆压缩为简短 prompt 锚点，无命中时返回空字符串。"""
+    if not memories:
+        return ""
+    lines = ["用户已学关联（若确与当前内容相关，可自然衔接旧概念对比，不要硬凑）："]
+    for item in memories:
+        summary = " ".join(item.summary.split())
+        if len(summary) > 80:
+            summary = summary[:79] + "…"
+        prefix = "已学术语" if item.kind == "term" else "相似过往记录"
+        lines.append(f"- {prefix} {item.label}：{summary}")
+    return "\n".join(lines)
+
+
 class KnowledgeBase:
     """知识脊柱 seam：协调 HistoryStore 的低层存取，隐藏知识规则。"""
 
@@ -228,8 +272,14 @@ class KnowledgeBase:
     # ------------------------------------------------------------------
 
     def ingest(self, command: KnowledgeIngest) -> KnowledgeIngestResult:
+        ignored = self.ignored_terms()
+        filtered_terms = [
+            item
+            for item in command.terms
+            if str((item or {}).get("term") or "").strip().casefold() not in ignored
+        ] if ignored else command.terms
         term_ids, new_source_links = self.store._ingest_terms(
-            command.terms,
+            filtered_terms,
             domain=command.domain,
             capture_id=command.capture_id,
         )
@@ -680,6 +730,75 @@ class KnowledgeBase:
     def delete_term(self, term_id: int) -> None:
         self.store.delete_term(term_id)
 
+    # ------------------------------------------------------------------
+    # 轻量知识体检（Lint）与噪声词忽略表（复用 settings 表，零新表）
+    # ------------------------------------------------------------------
+
+    _IGNORED_TERMS_KEY = "kb_ignored_terms"
+
+    def ignored_terms(self) -> set[str]:
+        raw = self.store.get_settings().get(self._IGNORED_TERMS_KEY, "")
+        if not raw:
+            return set()
+        try:
+            values = json.loads(raw)
+        except Exception:
+            return set()
+        if not isinstance(values, list):
+            return set()
+        return {str(v).strip().casefold() for v in values if str(v).strip()}
+
+    def add_ignored_terms(self, names: list[str]) -> set[str]:
+        current = self.ignored_terms()
+        for name in names:
+            cleaned = (name or "").strip().casefold()
+            if cleaned:
+                current.add(cleaned)
+        self.store.set_setting(
+            self._IGNORED_TERMS_KEY,
+            json.dumps(sorted(current), ensure_ascii=False),
+        )
+        return current
+
+    def scan_noise_terms(self, limit: int = 200) -> list[tuple[TermRecord, str]]:
+        """纯本地扫描疑似噪声词与低价值空词条；绝不触碰已收藏或用户编辑词条。"""
+        ignored = self.ignored_terms()
+        candidates: list[tuple[TermRecord, str]] = []
+        for term in self.store.list_terms(limit=2000, exclude_basic=False):
+            reason = noise_reason(
+                term.term,
+                explanation=term.beginner_explanation,
+                favorite=term.favorite,
+                user_edited=term.user_edited,
+                occurrences=int(term.occurrences or term.review_count or 0),
+                ignored_terms=ignored,
+            )
+            if reason:
+                candidates.append((term, reason))
+                if len(candidates) >= limit:
+                    break
+        return candidates
+
+    def cleanup_noise_terms(
+        self,
+        term_ids: list[int],
+        *,
+        remember_ignore: bool = True,
+    ) -> int:
+        """批量清理选中的噪声词条，可选写入忽略表避免后续重复提取。"""
+        removed_names: list[str] = []
+        removed = 0
+        for tid in term_ids:
+            record = self.store.get_term(int(tid))
+            if record is None:
+                continue
+            self.store.delete_term(record.id)
+            removed_names.append(record.term)
+            removed += 1
+        if remember_ignore and removed_names:
+            self.add_ignored_terms(removed_names)
+        return removed
+
     def set_favorite(self, term_id: int, favorite: bool) -> TermRecord:
         self.store._set_term_favorite(term_id, favorite)
         record = self.store.get_term(term_id)
@@ -734,3 +853,108 @@ class KnowledgeBase:
         if tip is None:
             raise RuntimeError(f"学习建议不存在: id={tip_id}")
         return tip
+
+    # ------------------------------------------------------------------
+    # 个人记忆本地召回（零延迟反哺，复用现有 terms / captures，不增新表）
+    # ------------------------------------------------------------------
+
+    def recall_for_text(
+        self,
+        source_text: str,
+        *,
+        current_domain: str = "",
+        exclude_capture_id: int | None = None,
+        limit: int = 3,
+    ) -> list[RecalledMemory]:
+        """从已有知识库毫秒级召回与当前原文最相关的已学术语与相似历史记录。"""
+        text = (source_text or "").strip()
+        if not text or limit <= 0:
+            return []
+        lowered = text.casefold()
+        recalled: list[RecalledMemory] = []
+
+        # 1. 匹配已学术语（优先用户收藏/编辑/同领域，跳过无行为信号的基础词）
+        term_candidates = self.store.list_terms(limit=500, exclude_basic=True)
+        matched_terms: list[tuple[tuple[int, int, int, int, int], TermRecord]] = []
+        for term in term_candidates:
+            if not (term.beginner_explanation or "").strip():
+                continue
+            key = (term.term or "").strip()
+            zh = (term.chinese_name or "").strip()
+            hit = False
+            if key:
+                if key.isascii():
+                    if len(key) >= 3 and re.search(
+                        rf"(?<![A-Za-z0-9_]){re.escape(key.casefold())}(?![A-Za-z0-9_])",
+                        lowered,
+                    ):
+                        hit = True
+                elif len(key) >= 2 and key.casefold() in lowered:
+                    hit = True
+            if not hit and zh and len(zh) >= 2 and zh.casefold() in lowered:
+                hit = True
+            if not hit:
+                continue
+            rank = (
+                1 if term.favorite else 0,
+                1 if term.user_edited else 0,
+                1 if current_domain and term.domain == current_domain else 0,
+                min(5, int(term.occurrences or term.review_count or 0)),
+                len(key),
+            )
+            matched_terms.append((rank, term))
+
+        matched_terms.sort(key=lambda item: (item[0], -item[1].id), reverse=True)
+        term_cap = max(1, limit - 1) if limit >= 2 else limit
+        for _, term in matched_terms[:term_cap]:
+            label = (
+                f"{term.term}（{term.chinese_name}）"
+                if term.chinese_name and term.chinese_name.casefold() != term.term.casefold()
+                else term.term
+            )
+            recalled.append(
+                RecalledMemory(
+                    kind="term",
+                    label=label,
+                    summary=term.beginner_explanation.strip(),
+                    term_id=term.id,
+                )
+            )
+
+        # 2. 匹配高度相似的历史记录（尤其报错/排查类经验，高阈值防止误触发）
+        if len(recalled) < limit:
+            source_tokens = _extract_recall_tokens(text)
+            if len(source_tokens) >= 3:
+                best_score = 0.0
+                best_capture: CaptureRecord | None = None
+                for capture in self.store.search_captures(limit=240):
+                    if exclude_capture_id is not None and capture.id == exclude_capture_id:
+                        continue
+                    if not (capture.explanation or "").strip():
+                        continue
+                    cap_tokens = _extract_recall_tokens(capture.source_text or "")
+                    if len(cap_tokens) < 3:
+                        continue
+                    overlap = len(source_tokens & cap_tokens)
+                    if overlap < 3:
+                        continue
+                    union = len(source_tokens | cap_tokens)
+                    jaccard = overlap / max(1, union)
+                    bonus = 0.08 if capture.category == "报错" else 0.0
+                    score = jaccard + bonus
+                    if jaccard >= 0.30 and score > best_score:
+                        best_score = score
+                        best_capture = capture
+                if best_capture is not None:
+                    first_line = (best_capture.source_text or "").strip().splitlines()[0]
+                    title = first_line[:36] + ("…" if len(first_line) > 36 else "")
+                    recalled.append(
+                        RecalledMemory(
+                            kind="capture",
+                            label=title or "过往记录",
+                            summary=best_capture.explanation.strip(),
+                            capture_id=best_capture.id,
+                        )
+                    )
+
+        return recalled[:limit]

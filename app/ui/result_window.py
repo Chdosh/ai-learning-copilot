@@ -36,34 +36,17 @@ from app.services.settings import (
     MIN_RESULT_FONT_SIZE,
 )
 from app.ui.message_render import (
-    DOC_STYLESHEET,
+    build_doc_stylesheet,
     build_result_html,
     compose_html,
     render_lines,
 )
-from app.ui.theme import (
-    BORDER,
-    CARD,
-    CARD_BORDER,
-    DANGER,
-    DISABLED,
-    MUTED,
-    PRIMARY,
-    PRIMARY_DARK,
-    PRIMARY_SOFT,
-    RADIUS_LG,
-    RADIUS_MD,
-    RADIUS_SM,
-    SCROLLBAR_ACTIVE,
-    SCROLLBAR_HANDLE,
-    SURFACE_HOVER,
-    SURFACE_MUTED,
-    TEXT,
-    TEXT_SECONDARY,
-    UI_FONT_QSS,
-    WARNING,
-    WARNING_BORDER,
-    WARNING_SOFT,
+from app.ui import theme as _theme
+
+_QUICK_FOLLOWUPS: tuple[tuple[str, str], ...] = (
+    ("更通俗", "请用更通俗直观的语言重新解释一遍，避免堆砌新术语。"),
+    ("举个例子", "请结合一个具体的实际场景举 1 个简短例子说明。"),
+    ("为什么", "请简要说明背后的原因或底层原理。"),
 )
 
 
@@ -105,7 +88,7 @@ class _ToggleChevronButton(QPushButton):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(TEXT if self.isEnabled() and self.underMouse() else MUTED)
+        color = QColor(_theme.TEXT if self.isEnabled() and self.underMouse() else _theme.MUTED)
         pen = QPen(color, 1.2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -134,7 +117,7 @@ class _MoveHandle(QLabel):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(TEXT if self.underMouse() else MUTED)
+        color = QColor(_theme.TEXT if self.underMouse() else _theme.MUTED)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(color))
         cx, cy = self.width() / 2, self.height() / 2
@@ -149,6 +132,39 @@ class _MoveHandle(QLabel):
                         radius * 2,
                     )
                 )
+        painter.end()
+
+
+class _ClipboardWatchButton(QPushButton):
+    """Painted clipboard-monitor toggle matching the header icon style."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("monitorButton")
+        self.setCheckable(True)
+        self.setFixedSize(BAR_CONTROL_WIDTH, BAR_HEADER_HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("剪贴板监听（开启后 Ctrl+C 复制即自动解释）")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        active = self.isChecked()
+        color = QColor(_theme.PRIMARY if active else (_theme.TEXT if self.underMouse() else _theme.MUTED))
+        pen = QPen(color, 1.35)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        painter.drawRoundedRect(QRectF(cx - 5.0, cy - 5.0, 10.0, 11.5), 1.8, 1.8)
+        painter.drawRoundedRect(QRectF(cx - 2.6, cy - 6.8, 5.2, 2.8), 1.0, 1.0)
+        if active:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(_theme.PRIMARY))
+            painter.drawEllipse(QRectF(cx + 3.2, cy - 6.8, 4.2, 4.2))
         painter.end()
 
 
@@ -167,7 +183,7 @@ class _CloseButton(QPushButton):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor(TEXT if self.underMouse() else MUTED)
+        color = QColor(_theme.TEXT if self.underMouse() else _theme.MUTED)
         painter.setPen(QPen(color, 1.2))
         cx = self.width() / 2
         cy = self.height() / 2
@@ -188,6 +204,9 @@ class ResultWindow(QWidget):
     size_reset = Signal()
     toggle_term_favorite = Signal(int, bool)
     switch_direction_and_retry = Signal(str, str, int)
+    clipboard_monitor_toggled = Signal(bool)
+    open_recalled_term = Signal(int)
+    open_recalled_capture = Signal(int)
 
     def __init__(self, parent=None, font_size: int = DEFAULT_RESULT_FONT_SIZE) -> None:
         super().__init__(parent)
@@ -199,6 +218,7 @@ class ResultWindow(QWidget):
         self._followup_sections = {"translation": "", "explanation": ""}
         self._stream_terms: list[dict] = []
         self._persisted_terms: list[dict] = []
+        self._recalled_memories: list[dict] = []
         self._term_chip_buttons: dict[int, QPushButton] = {}
         self._conflict_info: tuple[str, str, int] | None = None
         self._source_text = ""
@@ -260,10 +280,13 @@ class ResultWindow(QWidget):
         )
         self.bar_toggle_button = _ToggleChevronButton()
         self.bar_toggle_button.clicked.connect(self.toggle_expanded)
+        self.monitor_button = _ClipboardWatchButton()
+        self.monitor_button.toggled.connect(self.clipboard_monitor_toggled.emit)
         self.drag_handle = _MoveHandle()
         self.close_button = _CloseButton()
         self.close_button.clicked.connect(self.close)
         header.addWidget(self.bar_capture_button)
+        header.addWidget(self.monitor_button)
         header.addWidget(self.status_label, 1)
         header.addWidget(self.bar_toggle_button)
         header.addWidget(self.drag_handle)
@@ -286,6 +309,14 @@ class ResultWindow(QWidget):
         conflict_layout.addWidget(self.conflict_switch_button, 0)
         self.conflict_banner.hide()
         layout.addWidget(self.conflict_banner)
+
+        self.recalled_bar = QWidget()
+        self.recalled_bar.setObjectName("recalledBar")
+        self._recalled_layout = QHBoxLayout(self.recalled_bar)
+        self._recalled_layout.setContentsMargins(0, 1, 0, 2)
+        self._recalled_layout.setSpacing(6)
+        self.recalled_bar.hide()
+        layout.addWidget(self.recalled_bar)
 
         self.text_browser = QTextBrowser()
         self.text_browser.setObjectName("resultBody")
@@ -319,6 +350,25 @@ class ResultWindow(QWidget):
         self.tip_content.hide()
         layout.addWidget(self.tip_content)
 
+        self.quick_followup_bar = QWidget()
+        self.quick_followup_bar.setObjectName("quickFollowupBar")
+        qf_layout = QHBoxLayout(self.quick_followup_bar)
+        qf_layout.setContentsMargins(0, 1, 0, 1)
+        qf_layout.setSpacing(6)
+        self._quick_followup_buttons: list[QPushButton] = []
+        for label_text, prompt_text in _QUICK_FOLLOWUPS:
+            btn = QPushButton(label_text)
+            btn.setObjectName("quickFollowupChip")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _checked=False, p=prompt_text: self._send_quick_followup(p)
+            )
+            qf_layout.addWidget(btn)
+            self._quick_followup_buttons.append(btn)
+        qf_layout.addStretch(1)
+        self.quick_followup_bar.hide()
+        layout.addWidget(self.quick_followup_bar)
+
         actions = QHBoxLayout()
         actions.setSpacing(4)
         self.followup_input = QLineEdit()
@@ -345,6 +395,10 @@ class ResultWindow(QWidget):
         font_down.triggered.connect(lambda: self.adjust_text_size(-1))
         copy_action = QAction("复制结果", more_menu)
         copy_action.triggered.connect(self._copy_text)
+        copy_source_action = QAction("复制原文", more_menu)
+        copy_source_action.triggered.connect(self._copy_source_text)
+        copy_translation_action = QAction("复制译文", more_menu)
+        copy_translation_action.triggered.connect(self._copy_translation)
         history_action = QAction("打开历史", more_menu)
         history_action.triggered.connect(self.open_history.emit)
         reset_size_action = QAction("重置窗口大小", more_menu)
@@ -353,6 +407,8 @@ class ResultWindow(QWidget):
         more_menu.addAction(font_down)
         more_menu.addSeparator()
         more_menu.addAction(copy_action)
+        more_menu.addAction(copy_source_action)
+        more_menu.addAction(copy_translation_action)
         more_menu.addAction(history_action)
         more_menu.addSeparator()
         more_menu.addAction(reset_size_action)
@@ -392,117 +448,161 @@ class ResultWindow(QWidget):
             return True
         return super().eventFilter(obj, event)
 
+    def refresh_theme(self) -> None:
+        self._apply_style()
+        self._refresh_document_font()
+        self.text_browser.viewport().update()
+        self.bar_toggle_button.update()
+        self.monitor_button.update()
+        self.drag_handle.update()
+        self.close_button.update()
+
     def _apply_style(self) -> None:
+        primary_fg = _theme.primary_soft_fg()
         self.setStyleSheet(
             f"""
             QWidget#resultWindow {{
                 background: transparent;
-                color: {TEXT};
-                font-family: {UI_FONT_QSS};
+                color: {_theme.TEXT};
+                font-family: {_theme.UI_FONT_QSS};
                 font-size: {self._font_size}px;
             }}
             QFrame#resultCard {{
-                background: {CARD};
-                border: 1px solid {CARD_BORDER};
-                border-radius: {RADIUS_LG};
+                background: {_theme.CARD};
+                border: 1px solid {_theme.CARD_BORDER};
+                border-radius: {_theme.RADIUS_LG};
             }}
             QWidget#resultWindow QLabel {{
-                color: {TEXT};
+                color: {_theme.TEXT};
                 background: transparent;
                 border: 0;
             }}
-            QLabel#statusLabel {{
-                color: {MUTED};
+            QWidget#resultWindow QLabel#statusLabel {{
+                color: {_theme.MUTED};
                 background: transparent;
                 border: 0;
                 padding: 0;
                 font-size: {max(MIN_RESULT_FONT_SIZE, self._font_size - 2)}px;
             }}
             QTextBrowser#resultBody {{
-                color: {TEXT_SECONDARY};
+                color: {_theme.TEXT_SECONDARY};
                 background: transparent;
                 border: 0;
                 padding: 0 1px 0 1px;
-                selection-background-color: {PRIMARY_SOFT};
+                selection-background-color: {_theme.PRIMARY_SOFT};
             }}
-            QLabel#tipContent {{
-                color: {TEXT_SECONDARY};
-                background: {SURFACE_MUTED};
+            QWidget#resultWindow QLabel#tipContent {{
+                color: {_theme.TEXT_SECONDARY};
+                background: {_theme.SURFACE_MUTED};
                 border: 0;
-                border-radius: {RADIUS_MD};
+                border-radius: {_theme.RADIUS_MD};
                 padding: 6px 10px;
                 font-size: {self._font_size}px;
             }}
             QFrame#conflictBanner {{
-                background: {WARNING_SOFT};
-                border: 1px solid {WARNING_BORDER};
-                border-radius: {RADIUS_MD};
+                background: {_theme.WARNING_SOFT};
+                border: 1px solid {_theme.WARNING_BORDER};
+                border-radius: {_theme.RADIUS_MD};
             }}
-            QLabel#conflictLabel {{
-                color: {WARNING};
+            QWidget#resultWindow QLabel#conflictLabel {{
+                color: {_theme.WARNING};
                 background: transparent;
                 font-size: 12px;
                 font-weight: 500;
             }}
             QWidget#resultWindow QPushButton#conflictSwitchButton {{
-                background: {CARD};
-                color: {WARNING};
-                border: 1px solid {WARNING_BORDER};
-                border-radius: {RADIUS_SM};
+                background: {_theme.CARD};
+                color: {_theme.WARNING};
+                border: 1px solid {_theme.WARNING_BORDER};
+                border-radius: {_theme.RADIUS_SM};
                 padding: 0 8px;
                 min-height: 22px;
                 font-weight: 600;
             }}
             QWidget#resultWindow QPushButton#conflictSwitchButton:hover {{
-                background: {WARNING};
+                background: {_theme.WARNING};
                 color: #ffffff;
-                border-color: {WARNING};
+                border-color: {_theme.WARNING};
+            }}
+            QWidget#resultWindow QLabel#recalledPrefix {{
+                color: {_theme.MUTED};
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QWidget#resultWindow QPushButton#recalledChip {{
+                background: {_theme.PRIMARY_SOFT};
+                color: {primary_fg};
+                border: 1px solid transparent;
+                border-radius: 9px;
+                padding: 0 8px;
+                min-height: 20px;
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QWidget#resultWindow QPushButton#recalledChip:hover {{
+                background: {_theme.PRIMARY};
+                color: #ffffff;
             }}
             QWidget#resultWindow QPushButton#termFavChip {{
-                background: {SURFACE_MUTED};
-                color: {TEXT_SECONDARY};
+                background: {_theme.SURFACE_MUTED};
+                color: {_theme.TEXT_SECONDARY};
                 border: 1px solid transparent;
-                border-radius: 11px;
+                border-radius: 10px;
                 padding: 0 9px;
                 min-height: 22px;
                 font-size: 11px;
                 font-weight: 500;
             }}
             QWidget#resultWindow QPushButton#termFavChip:hover {{
-                background: {PRIMARY_SOFT};
-                color: {PRIMARY};
+                background: {_theme.PRIMARY_SOFT};
+                color: {_theme.PRIMARY};
             }}
             QWidget#resultWindow QPushButton#termFavChip[favorite="true"] {{
-                background: {PRIMARY_SOFT};
-                color: {PRIMARY_DARK};
+                background: {_theme.PRIMARY_SOFT};
+                color: {primary_fg};
                 font-weight: 600;
             }}
-            QLineEdit#followupInput {{
-                color: {TEXT};
-                background: {SURFACE_MUTED};
+            QWidget#resultWindow QPushButton#quickFollowupChip {{
+                background: {_theme.SURFACE_MUTED};
+                color: {_theme.MUTED};
                 border: 1px solid transparent;
-                border-radius: {RADIUS_MD};
+                border-radius: 9px;
+                padding: 0 8px;
+                min-height: 20px;
+                font-size: 11px;
+                font-weight: 500;
+            }}
+            QWidget#resultWindow QPushButton#quickFollowupChip:hover {{
+                background: {_theme.PRIMARY_SOFT};
+                color: {_theme.PRIMARY};
+            }}
+            QLineEdit#followupInput {{
+                color: {_theme.TEXT};
+                background: {_theme.SURFACE_MUTED};
+                border: 1px solid transparent;
+                border-radius: {_theme.RADIUS_MD};
                 padding: 4px 10px;
-                selection-background-color: {PRIMARY_SOFT};
+                selection-background-color: {_theme.PRIMARY_SOFT};
             }}
             QLineEdit#followupInput:focus {{
-                background: {CARD};
-                border-color: {PRIMARY};
+                background: {_theme.CARD};
+                border-color: {_theme.PRIMARY};
             }}
             QWidget#resultWindow QPushButton {{
                 min-height: 24px;
-                border-radius: {RADIUS_MD};
+                border-radius: {_theme.RADIUS_MD};
                 padding: 0 10px;
                 font-size: 12px;
-                background: {SURFACE_MUTED};
+                background: {_theme.SURFACE_MUTED};
                 border: none;
-                color: {TEXT_SECONDARY};
+                color: {_theme.TEXT_SECONDARY};
             }}
             QWidget#resultWindow QPushButton:hover {{
-                background: {SURFACE_HOVER};
-                color: {PRIMARY};
+                background: {_theme.SURFACE_HOVER};
+                color: {_theme.PRIMARY};
             }}
             QWidget#resultWindow QPushButton#barCaptureButton,
+            QWidget#resultWindow QPushButton#monitorButton,
             QWidget#resultWindow QPushButton#barToggleButton,
             QWidget#resultWindow QPushButton#closeButton,
             QLabel#dragHandle {{
@@ -512,47 +612,46 @@ class ResultWindow(QWidget):
             }}
             QWidget#resultWindow QPushButton#primaryButton {{
                 color: #ffffff;
-                background: {PRIMARY};
-                border: 1px solid {PRIMARY};
+                background: {_theme.PRIMARY};
+                border: 1px solid {_theme.PRIMARY};
                 font-weight: 600;
             }}
-            QWidget#resultWindow QPushButton#primaryButton:hover {{ background: {PRIMARY_DARK}; border-color: {PRIMARY_DARK}; color: #ffffff; }}
-            QWidget#resultWindow QPushButton#primaryButton:disabled {{ background: {SURFACE_MUTED}; border-color: transparent; color: {DISABLED}; }}
+            QWidget#resultWindow QPushButton#primaryButton:hover {{ background: {_theme.PRIMARY_DARK}; border-color: {_theme.PRIMARY_DARK}; color: #ffffff; }}
+            QWidget#resultWindow QPushButton#primaryButton:disabled {{ background: {_theme.SURFACE_MUTED}; border-color: transparent; color: {_theme.DISABLED}; }}
             QWidget#resultWindow QPushButton#moreButton {{
-                color: {MUTED};
+                color: {_theme.MUTED};
                 background: transparent;
                 border: 0;
                 padding: 0 2px;
                 font-size: 14px;
             }}
-            QWidget#resultWindow QPushButton#moreButton:hover {{ color: {TEXT}; background: {SURFACE_MUTED}; }}
+            QWidget#resultWindow QPushButton#moreButton:hover {{ color: {_theme.TEXT}; background: {_theme.SURFACE_MUTED}; }}
             QPushButton#moreButton::menu-indicator {{
                 image: none;
                 width: 0;
                 height: 0;
             }}
-            QWidget#resultWindow QPushButton#closeButton {{
-                background: transparent;
-                border: 0;
-                padding: 0;
-                min-height: 0;
-            }}
-            QWidget#resultWindow QPushButton#closeButton:hover {{ background: {SURFACE_MUTED}; border-radius: {RADIUS_SM}; }}
-            QWidget#resultWindow QPushButton#barCaptureButton {{
-                background: transparent;
-                border: 0;
-                padding: 0;
-                min-height: 0;
-            }}
-            QWidget#resultWindow QPushButton#barCaptureButton:hover {{ background: {SURFACE_MUTED}; border-radius: {RADIUS_SM}; }}
-            QWidget#resultWindow QPushButton#barCaptureButton:disabled {{ background: transparent; }}
+            QWidget#resultWindow QPushButton#closeButton,
+            QWidget#resultWindow QPushButton#barCaptureButton,
+            QWidget#resultWindow QPushButton#monitorButton,
             QWidget#resultWindow QPushButton#barToggleButton {{
                 background: transparent;
                 border: 0;
                 padding: 0;
                 min-height: 0;
             }}
-            QWidget#resultWindow QPushButton#barToggleButton:hover {{ background: {SURFACE_MUTED}; border-radius: {RADIUS_SM}; }}
+            QWidget#resultWindow QPushButton#closeButton:hover,
+            QWidget#resultWindow QPushButton#barCaptureButton:hover,
+            QWidget#resultWindow QPushButton#monitorButton:hover,
+            QWidget#resultWindow QPushButton#barToggleButton:hover {{
+                background: {_theme.SURFACE_MUTED};
+                border-radius: {_theme.RADIUS_SM};
+            }}
+            QWidget#resultWindow QPushButton#monitorButton:checked {{
+                background: {_theme.PRIMARY_SOFT};
+                border-radius: {_theme.RADIUS_SM};
+            }}
+            QWidget#resultWindow QPushButton#barCaptureButton:disabled,
             QWidget#resultWindow QPushButton#barToggleButton:disabled {{ background: transparent; }}
             QLabel#dragHandle {{
                 background: transparent;
@@ -560,28 +659,28 @@ class ResultWindow(QWidget):
                 padding: 0;
             }}
             QMenu#resultMenu {{
-                color: {TEXT_SECONDARY};
-                background: {CARD};
-                border: 1px solid {BORDER};
-                border-radius: {RADIUS_MD};
+                color: {_theme.TEXT_SECONDARY};
+                background: {_theme.CARD};
+                border: 1px solid {_theme.BORDER};
+                border-radius: {_theme.RADIUS_MD};
                 padding: 5px;
             }}
             QMenu#resultMenu::item {{
                 padding: 6px 18px 6px 10px;
-                border-radius: {RADIUS_SM};
+                border-radius: {_theme.RADIUS_SM};
             }}
-            QMenu#resultMenu::item:selected {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
+            QMenu#resultMenu::item:selected {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY}; }}
             QTextBrowser#resultBody QScrollBar:vertical {{
                 background: transparent;
                 width: 6px;
                 margin: 2px 0;
             }}
             QTextBrowser#resultBody QScrollBar::handle:vertical {{
-                background: {SCROLLBAR_HANDLE};
+                background: {_theme.SCROLLBAR_HANDLE};
                 min-height: 24px;
                 border-radius: 3px;
             }}
-            QTextBrowser#resultBody QScrollBar::handle:vertical:hover {{ background: {SCROLLBAR_ACTIVE}; }}
+            QTextBrowser#resultBody QScrollBar::handle:vertical:hover {{ background: {_theme.SCROLLBAR_ACTIVE}; }}
             QTextBrowser#resultBody QScrollBar::add-line:vertical,
             QTextBrowser#resultBody QScrollBar::sub-line:vertical {{
                 height: 0;
@@ -598,7 +697,7 @@ class ResultWindow(QWidget):
         # No per-class font-size overrides: the stylesheet's em units resolve
         # against the document's default font at layout time, so everything
         # (including the explanation's lead line) scales with A+/A-.
-        return DOC_STYLESHEET
+        return build_doc_stylesheet()
 
     def _refresh_document_font(self) -> None:
         document = self.text_browser.document()
@@ -663,13 +762,18 @@ class ResultWindow(QWidget):
     def _update_bar_ui(self) -> None:
         if not self._bar_mode:
             self.bar_capture_button.setVisible(True)
+            self.monitor_button.setVisible(True)
             self.bar_toggle_button.hide()
             self.drag_handle.hide()
             self.status_label.setVisible(not self._loading)
             self.conflict_banner.setVisible(not self._loading and self._conflict_info is not None)
+            self.recalled_bar.setVisible(not self._loading and bool(self._recalled_memories))
             self.text_browser.setVisible(not self._loading)
             self.term_chips_bar.setVisible(not self._loading and bool(self._persisted_terms))
             self.tip_content.setVisible(not self._loading and bool(self.tip_content.text()))
+            self.quick_followup_bar.setVisible(
+                not self._loading and self._has_result and bool(self._source_text) and not self._show_retry
+            )
             self.followup_input.setVisible(True)
             self.send_button.setVisible(True)
             self.retry_button.setVisible(self._show_retry)
@@ -678,15 +782,20 @@ class ResultWindow(QWidget):
         expanded = self._expanded
         self.status_label.setVisible(True)
         self.conflict_banner.setVisible(expanded and self._conflict_info is not None)
+        self.recalled_bar.setVisible(expanded and bool(self._recalled_memories))
         self.text_browser.setVisible(expanded)
         self.term_chips_bar.setVisible(expanded and bool(self._persisted_terms))
         self.tip_content.setVisible(expanded and bool(self.tip_content.text()))
+        self.quick_followup_bar.setVisible(
+            expanded and self._has_result and bool(self._source_text) and not self._show_retry
+        )
         self.followup_input.setVisible(expanded)
         self.send_button.setVisible(expanded)
         self.retry_button.setVisible(expanded and self._show_retry)
         self.more_button.setVisible(expanded)
         self.bar_capture_button.setVisible(True)
         self.bar_capture_button.setEnabled(not self._busy)
+        self.monitor_button.setVisible(True)
         self.bar_toggle_button.setVisible(True)
         self.bar_toggle_button.setEnabled(self._has_result)
         self.bar_toggle_button.chevron_down = not expanded
@@ -698,6 +807,7 @@ class ResultWindow(QWidget):
         self._stream_buffers = {"translation": "", "explanation": "", "learning_tip": ""}
         self._stream_terms = []
         self._set_persisted_terms([])
+        self._set_recalled_memories([])
         self._set_conflict_hint(None, None)
         self._source_text = ""
         self._fit_width_peak = 0
@@ -725,9 +835,11 @@ class ResultWindow(QWidget):
     def _enter_loading(self) -> None:
         self._loading = True
         self.conflict_banner.setVisible(False)
+        self.recalled_bar.setVisible(False)
         self.text_browser.setVisible(False)
         self.term_chips_bar.setVisible(False)
         self.tip_content.setVisible(False)
+        self.quick_followup_bar.setVisible(False)
         self.followup_input.setVisible(False)
         self.send_button.setVisible(False)
         self.retry_button.setVisible(False)
@@ -807,6 +919,7 @@ class ResultWindow(QWidget):
         if error:
             self._render_error(payload, error)
             self._set_persisted_terms([])
+            self._set_recalled_memories([])
             self._set_conflict_hint(None, None)
             self.set_status(error if len(error) <= 60 else error[:57] + "...")
         else:
@@ -822,6 +935,11 @@ class ResultWindow(QWidget):
             self._set_persisted_terms(
                 payload.get("persisted_terms")
                 if isinstance(payload.get("persisted_terms"), list)
+                else []
+            )
+            self._set_recalled_memories(
+                payload.get("recalled_memories")
+                if isinstance(payload.get("recalled_memories"), list)
                 else []
             )
             self._set_conflict_hint(
@@ -848,7 +966,7 @@ class ResultWindow(QWidget):
     def _render_error(self, payload: dict, error: str) -> None:
         parts = [
             '<div class="meta-label">错误</div>',
-            f'<div class="body-line" style="color:{DANGER};">{html.escape(error)}</div>',
+            f'<div class="body-line" style="color:{_theme.DANGER};">{html.escape(error)}</div>',
         ]
         partial_translation = str(payload.get("partial_translation") or "").strip()
         partial_explanation = str(payload.get("partial_explanation") or "").strip()
@@ -943,12 +1061,12 @@ class ResultWindow(QWidget):
             parts.append(render_lines(explanation))
         if error:
             parts.append(
-                f'<div class="body-line" style="color:{DANGER};">{html.escape(error)}</div>'
+                f'<div class="body-line" style="color:{_theme.DANGER};">{html.escape(error)}</div>'
             )
         elif not translation and not explanation:
             if pending:
                 parts.append(
-                    f'<div class="body-line" style="color:{MUTED};">思考中…</div>'
+                    f'<div class="body-line" style="color:{_theme.MUTED};">思考中…</div>'
                 )
             else:
                 parts.append(compose_html("没有可显示的结果。", ""))
@@ -985,6 +1103,26 @@ class ResultWindow(QWidget):
         if self.tip_content.text().strip():
             parts.append(self.tip_content.text().strip())
         QApplication.clipboard().setText("\n".join(part for part in parts if part))
+
+    def _copy_source_text(self) -> None:
+        text = str(self.payload.get("source_text") or self._source_text or "").strip()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.set_status("已复制原文")
+
+    def _copy_translation(self) -> None:
+        text = str(self.payload.get("translation") or "").strip()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.set_status("已复制译文")
+
+    def _send_quick_followup(self, prompt: str) -> None:
+        if self._busy:
+            return
+        source_text = str(self.payload.get("source_text") or self._source_text or "").strip()
+        if not source_text:
+            return
+        self.request_followup.emit(source_text, prompt, "custom")
 
     def _send_followup(self) -> None:
         if self._busy:
@@ -1084,11 +1222,46 @@ class ResultWindow(QWidget):
         self._set_conflict_hint(None, None)
         self.switch_direction_and_retry.emit(domain, scene, capture_id)
 
+    def _set_recalled_memories(self, memories: list[dict]) -> None:
+        self._recalled_memories = [m for m in memories if isinstance(m, dict) and m.get("label")][:3]
+        while self._recalled_layout.count():
+            child = self._recalled_layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        if not self._recalled_memories:
+            self.recalled_bar.hide()
+            return
+        prefix = QLabel("关联已学")
+        prefix.setObjectName("recalledPrefix")
+        self._recalled_layout.addWidget(prefix)
+        for item in self._recalled_memories:
+            label = str(item.get("label") or "").strip()
+            if len(label) > 22:
+                label = label[:21] + "…"
+            chip = QPushButton(label)
+            chip.setObjectName("recalledChip")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setToolTip(str(item.get("summary") or label))
+            if item.get("kind") == "term" and isinstance(item.get("term_id"), int):
+                tid = int(item["term_id"])
+                chip.clicked.connect(lambda _c=False, t=tid: self.open_recalled_term.emit(t))
+            elif item.get("kind") == "capture" and isinstance(item.get("capture_id"), int):
+                cid = int(item["capture_id"])
+                chip.clicked.connect(lambda _c=False, c=cid: self.open_recalled_capture.emit(c))
+            self._recalled_layout.addWidget(chip)
+        self._recalled_layout.addStretch(1)
+        self.recalled_bar.setVisible(not self._loading and (not self._bar_mode or self._expanded))
+
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.followup_input.setEnabled(not busy)
         self.send_button.setEnabled(not busy)
         self.bar_capture_button.setEnabled(not busy)
+        for btn in self._quick_followup_buttons:
+            btn.setEnabled(not busy)
 
     def _fit_to_content(self) -> None:
         screen = (
@@ -1360,7 +1533,10 @@ class ResultWindow(QWidget):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape:
-            self.close()
+            if self._bar_mode and self._expanded:
+                self.set_expanded(False)
+            else:
+                self.close()
             return
         super().keyPressEvent(event)
 

@@ -45,27 +45,11 @@ from app.services.context_detector import (
 )
 from app.services.history_store import ContextRecord, HistoryStore
 from app.services.settings import SettingsService
+from app.ui import theme as _theme
 from app.ui.theme import (
     ArrowSendButton,
-    BORDER,
-    BORDER_LIGHT,
-    CARD,
     ChevronComboBox,
-    DANGER,
-    DISABLED,
-    FONT_MICRO,
-    MUTED,
-    PRIMARY,
-    PRIMARY_DARK,
-    PRIMARY_SOFT,
-    RADIUS_LG,
-    RADIUS_MD,
-    SURFACE_MUTED,
-    TEXT,
-    TEXT_SECONDARY,
     apply_primary_button_style,
-    badge_qss,
-    button_qss,
     create_card,
     section_title,
 )
@@ -100,7 +84,7 @@ class DirectionRepairDialog(QDialog):
         layout.setSpacing(10)
         tip = QLabel("以下记录的名称与领域/场景不一致，按「名称优先、场景保留」修复，可逐条取消勾选：")
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        tip.setStyleSheet(f"color: {_theme.TEXT_SECONDARY};")
         layout.addWidget(tip)
 
         self.checkboxes: list[QCheckBox] = []
@@ -154,11 +138,11 @@ class DirectionAnalysisPreviewDialog(QDialog):
             f"领域：{domain}\n场景：{scene}\n"
             f"命中关键词：{'、'.join(keywords) if keywords else '（无）'}"
         )
-        info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px;")
+        info.setStyleSheet(f"color: {_theme.TEXT_SECONDARY}; font-size: 13px;")
         layout.addWidget(info)
 
         summary_title = QLabel("建议背景要点")
-        summary_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        summary_title.setStyleSheet(f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO};")
         layout.addWidget(summary_title)
         summary_box = QTextEdit()
         summary_box.setReadOnly(True)
@@ -183,20 +167,21 @@ class DirectionAnalysisPreviewDialog(QDialog):
         return self._apply_requested
 
 
-_ROW_BUTTON_QSS = f"""
+def _row_button_qss() -> str:
+    return f"""
 QPushButton {{
-    background: {SURFACE_MUTED};
+    background: {_theme.SURFACE_MUTED};
     border: none;
-    border-radius: {RADIUS_MD};
+    border-radius: {_theme.RADIUS_MD};
     min-width: 36px;
     min-height: 24px;
     padding: 2px 10px;
-    color: {TEXT_SECONDARY};
+    color: {_theme.TEXT_SECONDARY};
     font-size: 12px;
     font-weight: 500;
 }}
-QPushButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
-QPushButton:pressed {{ background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; }}
+QPushButton:hover {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY}; }}
+QPushButton:pressed {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY_DARK}; }}
 """
 
 
@@ -245,12 +230,12 @@ class WorkbenchPage(QWidget):
         quick_layout.addWidget(section_title("快速方向"))
 
         self.direction_status_label = QLabel("当前生效：通用（临时）")
-        self.direction_status_label.setStyleSheet(badge_qss("primary"))
+        self.direction_status_label.setProperty("badge", "primary")
         self.direction_status_label.setWordWrap(True)
         quick_layout.addWidget(self.direction_status_label)
 
         quick_help = QLabel("选择预设后立即用于下一次截图，不需要再点应用。")
-        quick_help.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        quick_help.setProperty("role", "muted")
         quick_help.setWordWrap(True)
         quick_layout.addWidget(quick_help)
 
@@ -265,33 +250,22 @@ class WorkbenchPage(QWidget):
         quick_layout.addLayout(preset_row)
 
         self.reset_direction_button = QPushButton("恢复通用")
-        self.reset_direction_button.setStyleSheet(button_qss())
+        self.reset_direction_button.setObjectName("softButton")
         self.reset_direction_button.setToolTip("清空当前方向，回到通用解释")
         self.reset_direction_button.clicked.connect(self._reset_direction)
         quick_layout.addWidget(self.reset_direction_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         separator = QFrame()
+        separator.setObjectName("hDivider")
         separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setStyleSheet(f"color: {BORDER_LIGHT};")
         quick_layout.addWidget(separator)
 
         saved_title = QLabel("已保存的方向")
-        saved_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-weight: 600;")
+        saved_title.setProperty("role", "secondary")
         quick_layout.addWidget(saved_title)
         self.direction_list = QListWidget()
         self.direction_list.setObjectName("directionList")
         self.direction_list.setFrameShape(QFrame.Shape.NoFrame)
-        self.direction_list.setStyleSheet(
-            f"""
-            QListWidget#directionList {{ background: transparent; border: none; outline: 0; }}
-            QListWidget#directionList::item {{
-                background: transparent;
-                border: none;
-                padding: 0;
-            }}
-            QListWidget#directionList::item:selected {{ background: {PRIMARY_SOFT}; border-radius: 6px; }}
-            """
-        )
         self.direction_list.setMaximumHeight(260)
         self.direction_list.itemClicked.connect(self._on_direction_item_clicked)
         quick_layout.addWidget(self.direction_list)
@@ -299,10 +273,10 @@ class WorkbenchPage(QWidget):
         repair_row = QHBoxLayout()
         repair_row.setSpacing(8)
         self.repair_notice_label = QLabel("")
-        self.repair_notice_label.setStyleSheet(f"color: {DANGER}; font-size: {FONT_MICRO};")
+        self.repair_notice_label.setProperty("role", "danger")
         self.repair_notice_label.setWordWrap(True)
         self.repair_button = QPushButton("整理")
-        self.repair_button.setStyleSheet(button_qss())
+        self.repair_button.setObjectName("softButton")
         self.repair_button.clicked.connect(self._repair_directions)
         self.repair_button.setVisible(False)
         repair_row.addWidget(self.repair_notice_label, 1)
@@ -317,20 +291,20 @@ class WorkbenchPage(QWidget):
         custom_layout.setSpacing(10)
         custom_layout.addWidget(section_title("自定义与智能识别"))
         custom_help = QLabel("需要自定义名称、回答偏好，或让系统从一段内容判断领域与场景时再展开。")
-        custom_help.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        custom_help.setProperty("role", "muted")
         custom_help.setWordWrap(True)
         custom_layout.addWidget(custom_help)
 
         entry_row = QHBoxLayout()
         entry_row.setSpacing(8)
         self.advanced_toggle = QPushButton("自定义方向")
+        self.advanced_toggle.setObjectName("softButton")
         self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setStyleSheet(button_qss())
         self.advanced_toggle.setToolTip("展开自定义方向编辑器")
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
         entry_row.addWidget(self.advanced_toggle)
         self.smart_detect_button = QPushButton("智能识别场景")
-        self.smart_detect_button.setStyleSheet(button_qss())
+        self.smart_detect_button.setObjectName("softButton")
         self.smart_detect_button.setToolTip("粘贴摘要或内容，由系统建议领域与场景")
         self.smart_detect_button.clicked.connect(self._open_smart_detection)
         entry_row.addWidget(self.smart_detect_button)
@@ -340,9 +314,6 @@ class WorkbenchPage(QWidget):
         self.advanced_panel = QWidget()
         self.advanced_panel.setObjectName("advancedPanel")
         self.advanced_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.advanced_panel.setStyleSheet(
-            f"QWidget#advancedPanel {{ background: {CARD}; }}"
-        )
         advanced_layout = QVBoxLayout(self.advanced_panel)
         advanced_layout.setContentsMargins(0, 2, 0, 0)
         advanced_layout.setSpacing(8)
@@ -350,12 +321,13 @@ class WorkbenchPage(QWidget):
         form_row = QHBoxLayout()
         form_row.setSpacing(10)
         domain_column = QWidget()
-        domain_column.setStyleSheet("background: transparent;")
+        domain_column.setObjectName("fieldColumn")
+        domain_column.setStyleSheet("QWidget#fieldColumn { background: transparent; }")
         domain_layout = QVBoxLayout(domain_column)
         domain_layout.setContentsMargins(0, 0, 0, 0)
         domain_layout.setSpacing(4)
         domain_title = QLabel("领域")
-        domain_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        domain_title.setProperty("role", "muted")
         domain_layout.addWidget(domain_title)
         self.domain_combo = self._build_editable_combo(PRESET_DOMAINS, "可选择或输入自定义领域")
         self.domain_combo.currentTextChanged.connect(self._on_form_edited)
@@ -363,12 +335,13 @@ class WorkbenchPage(QWidget):
         form_row.addWidget(domain_column, 1)
 
         scene_column = QWidget()
-        scene_column.setStyleSheet("background: transparent;")
+        scene_column.setObjectName("fieldColumn")
+        scene_column.setStyleSheet("QWidget#fieldColumn { background: transparent; }")
         scene_layout = QVBoxLayout(scene_column)
         scene_layout.setContentsMargins(0, 0, 0, 0)
         scene_layout.setSpacing(4)
         scene_title = QLabel("场景")
-        scene_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        scene_title.setProperty("role", "muted")
         scene_layout.addWidget(scene_title)
         self.scene_combo = self._build_editable_combo(PRESET_SCENES, "可选择或输入自定义场景")
         self.scene_combo.currentTextChanged.connect(self._on_form_edited)
@@ -377,7 +350,7 @@ class WorkbenchPage(QWidget):
         advanced_layout.addLayout(form_row)
 
         name_title = QLabel("方向名称（可选）")
-        name_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        name_title.setProperty("role", "muted")
         advanced_layout.addWidget(name_title)
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("留空时自动使用“领域 · 场景”")
@@ -386,44 +359,23 @@ class WorkbenchPage(QWidget):
         advanced_layout.addWidget(self.name_input)
 
         source_title = QLabel("论文摘要 / 内容概述（自动分析领域与背景）")
-        source_title.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        source_title.setProperty("role", "secondary")
         advanced_layout.addWidget(source_title)
         source_composer = QFrame()
         source_composer.setObjectName("sourceComposer")
-        source_composer.setStyleSheet(
-            f"QFrame#sourceComposer {{ background: {SURFACE_MUTED}; border: 1px solid {BORDER}; "
-            f"border-radius: {RADIUS_LG}; }}"
-        )
         composer_layout = QHBoxLayout(source_composer)
         composer_layout.setContentsMargins(8, 8, 8, 8)
         composer_layout.setSpacing(8)
         self.context_source_input = QTextEdit()
+        self.context_source_input.setObjectName("transparentInput")
         self.context_source_input.setPlaceholderText(
             "粘贴论文摘要或专业内容概述，用于推荐领域、场景并提取回答上下文"
         )
         self.context_source_input.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.context_source_input.setStyleSheet(
-            f"QTextEdit {{ border: none; background: transparent; padding: 4px 8px; "
-            f"selection-background-color: {PRIMARY_SOFT}; }}"
-        )
         self.context_source_input.setFixedHeight(64)
         self.context_source_input.textChanged.connect(self._update_analyze_button_state)
         composer_layout.addWidget(self.context_source_input, 1)
         self.analyze_context_button = ArrowSendButton()
-        self.analyze_context_button.setStyleSheet(
-            f"""
-            QPushButton#primaryButton {{
-                background: {BORDER};
-                color: {MUTED};
-                border: 0;
-                border-radius: 15px;
-                padding: 0;
-            }}
-            QPushButton#primaryButton[active="true"] {{ background: {PRIMARY}; color: #fff; }}
-            QPushButton#primaryButton[active="true"]:hover {{ background: {PRIMARY_DARK}; }}
-            QPushButton#primaryButton:disabled {{ background: {BORDER_LIGHT}; color: {DISABLED}; }}
-            """
-        )
         self.analyze_context_button.setProperty("active", False)
         self.analyze_context_button.setToolTip("分析摘要，预览确认后填入领域、场景与背景")
         self.analyze_context_button.clicked.connect(self._analyze_context_source)
@@ -432,12 +384,12 @@ class WorkbenchPage(QWidget):
         )
         advanced_layout.addWidget(source_composer)
         self.context_analysis_label = QLabel("")
-        self.context_analysis_label.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        self.context_analysis_label.setProperty("role", "muted")
         self.context_analysis_label.setWordWrap(True)
         advanced_layout.addWidget(self.context_analysis_label)
 
         summary_title = QLabel("提取后的关键背景（会加入每次提问前）")
-        summary_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        summary_title.setProperty("role", "muted")
         advanced_layout.addWidget(summary_title)
         self.summary_input = QTextEdit()
         self.summary_input.setPlaceholderText("AI 会结合这些信息理解截图或文本，留空则按通用行为解释。")
@@ -446,7 +398,7 @@ class WorkbenchPage(QWidget):
         advanced_layout.addWidget(self.summary_input)
 
         instruction_title = QLabel("回答偏好")
-        instruction_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        instruction_title.setProperty("role", "muted")
         advanced_layout.addWidget(instruction_title)
         self.instruction_input = QLineEdit()
         self.instruction_input.setPlaceholderText("例如：专业术语附中文解释；长句分步骤说明")
@@ -458,7 +410,7 @@ class WorkbenchPage(QWidget):
         custom_layout.addWidget(self.advanced_panel)
 
         self.draft_warning_label = QLabel("有未保存修改，不会用于下一次识别")
-        self.draft_warning_label.setStyleSheet(f"color: {DANGER}; font-size: {FONT_MICRO};")
+        self.draft_warning_label.setProperty("role", "danger")
         self.draft_warning_label.setVisible(False)
         custom_layout.addWidget(self.draft_warning_label)
 
@@ -469,18 +421,17 @@ class WorkbenchPage(QWidget):
         self.apply_direction_button.clicked.connect(self._apply_direction)
         actions_row.addWidget(self.apply_direction_button)
         self.save_as_new_button = QPushButton("保存为新方向")
-        self.save_as_new_button.setStyleSheet(button_qss())
+        self.save_as_new_button.setObjectName("softButton")
         self.save_as_new_button.setToolTip("保存到“已保存的方向”，以后可一键切换")
         self.save_as_new_button.clicked.connect(self._save_as_new)
         actions_row.addWidget(self.save_as_new_button)
         self.cancel_edit_button = QPushButton("取消")
-        self.cancel_edit_button.setStyleSheet(button_qss())
+        self.cancel_edit_button.setObjectName("softButton")
         self.cancel_edit_button.clicked.connect(self._cancel_edit)
         self.cancel_edit_button.setVisible(False)
         actions_row.addWidget(self.cancel_edit_button)
         self.delete_edit_button = QPushButton("删除此方向")
         self.delete_edit_button.setObjectName("dangerButton")
-        self.delete_edit_button.setStyleSheet(button_qss())
         self.delete_edit_button.clicked.connect(self._delete_editing_direction)
         self.delete_edit_button.setVisible(False)
         actions_row.addWidget(self.delete_edit_button)
@@ -812,26 +763,27 @@ class WorkbenchPage(QWidget):
         is_current: bool,
     ) -> QWidget:
         row = QWidget()
+        row.setObjectName("directionRow")
         row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        row.setStyleSheet("background: transparent;")
+        row.setStyleSheet("QWidget#directionRow { background: transparent; }")
         layout = QHBoxLayout(row)
         layout.setContentsMargins(6, 3, 6, 3)
         layout.setSpacing(6)
 
         name_label = QLabel(display)
-        name_label.setStyleSheet(f"color: {TEXT}; font-size: 13px; background: transparent;")
+        name_label.setStyleSheet(f"color: {_theme.TEXT}; font-size: 13px; background: transparent;")
         layout.addWidget(name_label, 1)
 
         if is_current:
             badge = QLabel("✓ 当前")
             badge.setStyleSheet(
-                f"color: {PRIMARY_DARK}; background: {PRIMARY_SOFT}; "
-                f"border-radius: 10px; padding: 2px 8px; font-size: {FONT_MICRO};"
+                f"color: {_theme.primary_soft_fg()}; background: {_theme.PRIMARY_SOFT}; "
+                f"border-radius: 8px; padding: 2px 8px; font-size: {_theme.FONT_MICRO}; font-weight: 600;"
             )
             layout.addWidget(badge)
 
         edit_button = QPushButton("编辑")
-        edit_button.setStyleSheet(_ROW_BUTTON_QSS)
+        edit_button.setStyleSheet(_row_button_qss())
         edit_button.clicked.connect(
             lambda checked=False, cid=record.id: self._edit_direction(cid)
         )
@@ -930,6 +882,18 @@ class WorkbenchPage(QWidget):
         path = backup_dir / f"app-backup-repair-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
         shutil.copy2(self.history_store.db_path, path)
         return path
+
+    def refresh_theme(self) -> None:
+        for combo in (
+            self.quick_domain_combo,
+            self.quick_scene_combo,
+            self.domain_combo,
+            self.scene_combo,
+        ):
+            if isinstance(combo, ChevronComboBox):
+                combo._apply_popup_palette()
+        self._rebuild_direction_list()
+        self.analyze_context_button.update()
 
     # ---- 刷新 ----
 

@@ -5,28 +5,32 @@ import html
 import re
 
 from app.services.ai_client import compact_line_breaks
-from app.ui.theme import BORDER_LIGHT, DISABLED, MUTED, TEXT, TEXT_SECONDARY
+from app.ui import theme as _theme
 
 
-DOC_STYLESHEET = (
-    f"body {{ margin: 0; color: {TEXT_SECONDARY}; }}"
-    f".lead {{ margin: 0 0 4px 0; color: {TEXT}; font-size: 1em; "
-    " line-height: 1.25; }"
-    f".body-line {{ margin: 0; color: {TEXT_SECONDARY}; font-size: 1em; "
-    "line-height: 1.3; }"
-    f".meta-label {{ margin: 5px 0 2px 0; color: {DISABLED}; "
-    "font-size: 0.77em;  }"
-    f".meta-line {{ margin: 0; color: {MUTED}; font-size: 0.92em; "
-    "line-height: 1.3; }"
-    f".term-row {{ margin: 2px 0; color: {TEXT_SECONDARY}; font-size: 0.92em; "
-    "line-height: 1.3; }"
-    f".term-name {{ color: {TEXT};  }}"
-    f"    .command {{ margin: 3px 0 2px 0; padding: 3px 7px; color: {TEXT}; "
-    f"background: {BORDER_LIGHT}; font-family: 'Cascadia Mono', Consolas, monospace; "
-    "font-size: 0.92em; white-space: pre-wrap; }"
-    f"code {{ color: {TEXT}; background: {BORDER_LIGHT}; "
-    "font-family: 'Cascadia Mono', Consolas, monospace; }"
-)
+def build_doc_stylesheet() -> str:
+    return (
+        f"body {{ margin: 0; color: {_theme.TEXT_SECONDARY}; }}"
+        f".lead {{ margin: 0 0 4px 0; color: {_theme.TEXT}; font-size: 1em; "
+        " line-height: 1.25; }"
+        f".body-line {{ margin: 0; color: {_theme.TEXT_SECONDARY}; font-size: 1em; "
+        "line-height: 1.3; }"
+        f".meta-label {{ margin: 5px 0 2px 0; color: {_theme.MUTED}; "
+        "font-size: 0.77em;  }"
+        f".meta-line {{ margin: 0; color: {_theme.MUTED}; font-size: 0.92em; "
+        "line-height: 1.3; }"
+        f".term-row {{ margin: 2px 0; color: {_theme.TEXT_SECONDARY}; font-size: 0.92em; "
+        "line-height: 1.3; }"
+        f".term-name {{ color: {_theme.TEXT};  }}"
+        f"    .command {{ margin: 3px 0 2px 0; padding: 3px 7px; color: {_theme.TEXT}; "
+        f"background: {_theme.SURFACE_MUTED}; font-family: 'Cascadia Mono', Consolas, monospace; "
+        "font-size: 0.92em; white-space: pre-wrap; }"
+        f"code {{ color: {_theme.TEXT}; background: {_theme.SURFACE_MUTED}; "
+        "font-family: 'Cascadia Mono', Consolas, monospace; }"
+    )
+
+
+DOC_STYLESHEET = build_doc_stylesheet()
 
 _CODE_SYNTAX = re.compile(
     r"(?:=>|->|:=|==|!=|<=|>=|"

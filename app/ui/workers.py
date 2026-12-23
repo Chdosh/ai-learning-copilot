@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import json
 
@@ -17,7 +18,12 @@ from app.services.ai_client import (
 from app.services.categorizer import auto_categorize
 from app.services.context_detector import detect_domain, detect_scene
 from app.services.history_store import HistoryStore
-from app.services.knowledge_base import KnowledgeBase, KnowledgeIngest
+from app.services.knowledge_base import (
+    KnowledgeBase,
+    KnowledgeIngest,
+    RecalledMemory,
+    format_recalled_context,
+)
 from app.services.ocr import OCRError, OCRService
 from app.services.settings import AppSettings
 from app.services.update import ReleaseUpdateClient, UpdateInfo
@@ -120,11 +126,26 @@ class CaptureStreamWorker(QThread):
 
         self.source_ready.emit(source_text)
         self.status.emit("正在获取 AI 回答...")
+        recalled_memories = KnowledgeBase(self.history_store).recall_for_text(
+            source_text,
+            current_domain=_resolve_term_domain(self.settings, self.history_store),
+            exclude_capture_id=self.capture_id,
+            limit=3,
+        )
+        effective_settings = self.settings
+        memory_block = format_recalled_context(recalled_memories)
+        if memory_block:
+            combined_context = (
+                f"{self.settings.context_block.strip()}\n\n{memory_block}".strip()
+                if (self.settings.context_block or "").strip()
+                else memory_block
+            )
+            effective_settings = replace(self.settings, context_block=combined_context)
         raw_response = ""
         visible_sections = {"translation": "", "explanation": "", "learning_tip": ""}
         emitted_terms = 0
         try:
-            client = AIClient(self.settings)
+            client = AIClient(effective_settings)
             for chunk in client.stream_explain(source_text):
                 raw_response += chunk
                 sections = extract_stream_sections(raw_response)
@@ -193,7 +214,12 @@ class CaptureStreamWorker(QThread):
             )
 
         try:
-            payload = self._persist_result(source_text, result, failed=False)
+            payload = self._persist_result(
+                source_text,
+                result,
+                failed=False,
+                recalled_memories=recalled_memories,
+            )
         except Exception as exc:
             message = f"保存历史记录失败: {exc}"
             self.status.emit(message)
@@ -251,6 +277,7 @@ class CaptureStreamWorker(QThread):
         result: AIResult,
         *,
         failed: bool,
+        recalled_memories: list[RecalledMemory] | None = None,
     ) -> dict:
         term_dicts = _term_dicts(result)
         stored_image_path = self.image_path
@@ -369,6 +396,16 @@ class CaptureStreamWorker(QThread):
             "explanation": result.explanation,
             "terms": term_dicts,
             "persisted_terms": persisted_terms,
+            "recalled_memories": [
+                {
+                    "kind": item.kind,
+                    "label": item.label,
+                    "summary": item.summary,
+                    "term_id": item.term_id,
+                    "capture_id": item.capture_id,
+                }
+                for item in (recalled_memories or [])
+            ],
             "tags": result.tags,
             "category": category,
             "learning_tip": result.learning_tip,

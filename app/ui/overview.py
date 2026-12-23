@@ -33,93 +33,70 @@ from PySide6.QtWidgets import (
 
 from app.services.history_store import HistoryStore
 from app.services.settings import SettingsService
-from app.ui.message_render import DOC_STYLESHEET, build_result_html, render_lines
-from app.ui.theme import (
-    ArrowSendButton,
-    BG,
-    BORDER,
-    BORDER_LIGHT,
-    CARD,
-    CARD_BORDER,
-    ChevronComboBox,
-    DANGER,
-    DANGER_BORDER,
-    DANGER_SOFT,
-    DISABLED,
-    FONT_MICRO,
-    FONT_TITLE,
-    MUTED,
-    PRIMARY,
-    PRIMARY_DARK,
-    PRIMARY_SOFT,
-    RADIUS_LG,
-    RADIUS_MD,
-    SURFACE_HOVER,
-    SURFACE_MUTED,
-    TEXT,
-    TEXT_SECONDARY,
-    section_title,
-    thin_browser_qss,
-)
+from app.ui.message_render import build_doc_stylesheet, build_result_html, render_lines
+from app.ui import theme as _theme
+from app.ui.theme import ArrowSendButton, ChevronComboBox, section_title
 from app.ui.workers import FollowupWorker
 
-_OVERVIEW_DOC_STYLESHEET = DOC_STYLESHEET + f"""
-body {{ color: {TEXT_SECONDARY}; }}
+
+def _overview_doc_stylesheet() -> str:
+    return build_doc_stylesheet() + f"""
+body {{ color: {_theme.TEXT_SECONDARY}; }}
 .meta-label {{
     margin: 14px 0 5px 0;
-    color: {MUTED};
+    color: {_theme.MUTED};
     font-size: 0.78em;
 }}
 .source-block {{
     margin: 0 0 12px 0;
     padding: 12px 14px;
-    background: {BORDER_LIGHT};
+    background: {_theme.SURFACE_MUTED};
     border-radius: 8px;
-    color: {TEXT_SECONDARY};
+    color: {_theme.TEXT_SECONDARY};
     line-height: 1.5;
 }}
 table.source-block {{
     width: 100%;
     margin: 0 0 12px 0;
     border-collapse: collapse;
-    background: {BORDER_LIGHT};
+    background: {_theme.SURFACE_MUTED};
 }}
 table.source-block td {{
     padding: 12px 14px;
-    background: {BORDER_LIGHT};
-    color: {TEXT_SECONDARY};
+    background: {_theme.SURFACE_MUTED};
+    color: {_theme.TEXT_SECONDARY};
     line-height: 1.5;
 }}
 .lead {{
     margin: 0 0 6px 0;
-    color: {TEXT};
+    color: {_theme.TEXT};
     font-size: 1.12em;
     line-height: 1.55;
 }}
 .body-line {{
     margin: 2px 0;
-    color: {TEXT_SECONDARY};
+    color: {_theme.TEXT_SECONDARY};
     line-height: 1.55;
 }}
 .term-row {{
     margin: 4px 0;
-    color: {TEXT_SECONDARY};
+    color: {_theme.TEXT_SECONDARY};
     line-height: 1.45;
 }}
 .followup-block {{
     margin: 18px 0 8px 0;
     padding: 10px 13px;
-    background: {PRIMARY_SOFT};
-    border-left: 3px solid {PRIMARY};
+    background: {_theme.PRIMARY_SOFT};
+    border-left: 3px solid {_theme.PRIMARY};
     border-radius: 0 8px 8px 0;
 }}
-.followup-block .meta-label {{ margin-top: 0; color: {PRIMARY_DARK}; }}
+.followup-block .meta-label {{ margin-top: 0; color: {_theme.primary_soft_fg()}; }}
 .followup-answer {{
     margin: 0 0 10px 0;
     padding-left: 16px;
-    border-left: 1px solid {BORDER};
+    border-left: 1px solid {_theme.BORDER};
 }}
-.empty-state {{ color: {MUTED}; line-height: 1.6; }}
+.empty-state {{ color: {_theme.MUTED}; line-height: 1.6; }}
 """
 
 
@@ -165,13 +142,13 @@ class _SessionDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected or hovered:
-            fill = CARD if selected else SURFACE_HOVER
-            painter.setPen(QPen(QColor(CARD_BORDER), 1) if selected else Qt.PenStyle.NoPen)
+            fill = _theme.CARD if selected else _theme.SURFACE_HOVER
+            painter.setPen(QPen(QColor(_theme.CARD_BORDER), 1) if selected else Qt.PenStyle.NoPen)
             painter.setBrush(QColor(fill))
             painter.drawRoundedRect(rect, 11, 11)
         if selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(PRIMARY))
+            painter.setBrush(QColor(_theme.PRIMARY))
             painter.drawRoundedRect(
                 QRect(rect.left() + 2, rect.top() + 10, 3, max(10, rect.height() - 20)),
                 1,
@@ -195,7 +172,7 @@ class _SessionDelegate(QStyledItemDelegate):
             title, Qt.TextElideMode.ElideRight, title_rect.width()
         )
         painter.setFont(title_font)
-        painter.setPen(QColor(TEXT))
+        painter.setPen(QColor(_theme.TEXT))
         painter.drawText(
             title_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
@@ -210,7 +187,7 @@ class _SessionDelegate(QStyledItemDelegate):
                 title_rect.height(),
             )
             painter.setFont(category_font)
-            painter.setPen(QColor(MUTED))
+            painter.setPen(QColor(_theme.MUTED))
             painter.drawText(
                 category_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
@@ -219,7 +196,7 @@ class _SessionDelegate(QStyledItemDelegate):
                 ),
             )
         painter.setFont(meta_font)
-        painter.setPen(QColor(MUTED))
+        painter.setPen(QColor(_theme.MUTED))
         painter.drawText(
             meta_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -269,9 +246,6 @@ class OverviewPage(QWidget):
         panel = QWidget()
         panel.setObjectName("sessionPanel")
         panel.setFixedWidth(226)
-        panel.setStyleSheet(
-            f"QWidget#sessionPanel {{ background: {BG}; border-right: 1px solid {BORDER_LIGHT}; }}"
-        )
         v = QVBoxLayout(panel)
         v.setContentsMargins(14, 14, 12, 14)
         v.setSpacing(10)
@@ -280,24 +254,18 @@ class OverviewPage(QWidget):
         session_header.setContentsMargins(2, 0, 2, 0)
         session_header.setSpacing(6)
         session_title = QLabel("历史记录")
-        session_title.setStyleSheet(f"font-size: {FONT_TITLE}; color: {TEXT};")
+        session_title.setProperty("role", "title")
         session_header.addWidget(session_title)
         self.session_count_label = QLabel("0 条")
-        self.session_count_label.setStyleSheet(
-            f"color: {MUTED}; font-size: {FONT_MICRO};"
-        )
+        self.session_count_label.setProperty("role", "muted")
         session_header.addWidget(self.session_count_label)
         session_header.addStretch(1)
         v.addLayout(session_header)
 
         self.session_search = QLineEdit()
+        self.session_search.setObjectName("sessionSearch")
         self.session_search.setPlaceholderText("搜索标题或内容")
         self.session_search.setClearButtonEnabled(True)
-        self.session_search.setStyleSheet(
-            f"QLineEdit {{ padding: 7px 11px; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_MD}; "
-            f"background: {CARD}; color: {TEXT}; }}"
-            f"QLineEdit:focus {{ border-color: {PRIMARY}; }}"
-        )
         self.session_search.textChanged.connect(self.refresh_sessions)
         v.addWidget(self.session_search)
 
@@ -310,27 +278,22 @@ class OverviewPage(QWidget):
             column_layout.setContentsMargins(0, 0, 0, 0)
             column_layout.setSpacing(3)
             label = QLabel(label_text)
-            label.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+            label.setProperty("role", "muted")
             column_layout.addWidget(label)
             widget.setFixedWidth(width)
             widget.setMinimumHeight(30)
             column_layout.addWidget(widget)
             filter_row.addWidget(column, 0)
 
-        compact_combo_qss = (
-            f"QComboBox {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
-            f"border-radius: {RADIUS_MD}; padding: 4px 16px 4px 7px; color: {TEXT_SECONDARY}; }}"
-            f"QComboBox:hover {{ border-color: {PRIMARY}; }}"
-        )
         self.time_filter_combo = ChevronComboBox()
-        self.time_filter_combo.setStyleSheet(compact_combo_qss)
+        self.time_filter_combo.setObjectName("compactCombo")
         self.time_filter_combo.addItems(["全部", "今天", "本周"])
         self.time_filter_combo.setToolTip("时间范围")
         self.time_filter_combo.currentIndexChanged.connect(self._on_time_filter_changed)
         add_filter_column("时间范围", self.time_filter_combo, 68)
 
         self.domain_filter_combo = ChevronComboBox()
-        self.domain_filter_combo.setStyleSheet(compact_combo_qss)
+        self.domain_filter_combo.setObjectName("compactCombo")
         self.domain_filter_combo.setMaxVisibleItems(8)
         self.domain_filter_combo.setToolTip("按内容领域筛选学习记录")
         self.domain_filter_combo.currentIndexChanged.connect(self._on_domain_filter_selected)
@@ -342,24 +305,6 @@ class OverviewPage(QWidget):
         self.followup_filter_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.followup_filter_toggle.setToolTip("只显示有过追问的学习记录")
         self.followup_filter_toggle.setFixedHeight(30)
-        self.followup_filter_toggle.setStyleSheet(
-            f"""
-            QPushButton#followupFilter {{
-                background: {SURFACE_MUTED};
-                border: none;
-                border-radius: {RADIUS_MD};
-                padding: 4px 8px;
-                color: {TEXT_SECONDARY};
-                font-weight: 500;
-            }}
-            QPushButton#followupFilter:hover {{ background: {SURFACE_HOVER}; color: {PRIMARY}; }}
-            QPushButton#followupFilter:checked {{
-                background: {PRIMARY};
-                color: #ffffff;
-                font-weight: 600;
-            }}
-            """
-        )
         self.followup_filter_toggle.toggled.connect(self._on_followup_filter_toggled)
         add_filter_column("状态", self.followup_filter_toggle, 52)
         v.addLayout(filter_row)
@@ -370,19 +315,6 @@ class OverviewPage(QWidget):
         self.session_list.setMouseTracking(True)
         self.session_list.setUniformItemSizes(True)
         self.session_list.setItemDelegate(_SessionDelegate(self.session_list))
-        self.session_list.setStyleSheet(
-            f"""
-            QListWidget#sessionList {{
-                background: transparent;
-                border: none;
-                outline: 0;
-            }}
-            QListWidget#sessionList::item {{
-                background: transparent;
-                border: none;
-            }}
-            """
-        )
         self.session_list.itemClicked.connect(self._on_session_clicked)
         v.addWidget(self.session_list, 1)
         return panel
@@ -390,7 +322,6 @@ class OverviewPage(QWidget):
     def _build_center_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("readingPanel")
-        panel.setStyleSheet(f"QWidget#readingPanel {{ background: {BG}; }}")
         v = QVBoxLayout(panel)
         v.setContentsMargins(20, 16, 20, 16)
         v.setSpacing(10)
@@ -404,11 +335,9 @@ class OverviewPage(QWidget):
         record_title_row.setSpacing(8)
 
         self.header_title = QLabel("选择一条学习记录")
-        self.header_title.setStyleSheet(
-            f"font-size: {FONT_TITLE}; color: {TEXT};"
-        )
+        self.header_title.setProperty("role", "title")
         self.header_meta = QLabel("")
-        self.header_meta.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        self.header_meta.setProperty("role", "muted")
         self.header_meta.setWordWrap(False)
         self.header_meta.setVisible(False)
         record_title_row.addWidget(self.header_title)
@@ -419,23 +348,6 @@ class OverviewPage(QWidget):
         # Delete is the only remaining record-level action, so it stays visible.
         self.actions_menu_button = QPushButton("删除")
         self.actions_menu_button.setObjectName("deleteRecordButton")
-        self.actions_menu_button.setStyleSheet(
-            f"""
-            QPushButton#deleteRecordButton {{
-                background: transparent;
-                border: 1px solid {DANGER_BORDER};
-                border-radius: {RADIUS_MD};
-                padding: 6px 12px;
-                color: {DANGER};
-            }}
-            QPushButton#deleteRecordButton:hover {{ background: {DANGER_SOFT}; }}
-            QPushButton#deleteRecordButton:disabled {{
-                background: transparent;
-                color: {DISABLED};
-                border-color: {BORDER};
-            }}
-            """
-        )
         self.actions_menu_button.setEnabled(False)
         self.actions_menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.actions_menu_button.setToolTip("删除当前学习记录")
@@ -476,11 +388,10 @@ class OverviewPage(QWidget):
         self.source_browser.setOpenExternalLinks(False)
         self.source_browser.setFrameShape(QTextBrowser.Shape.NoFrame)
         self.source_browser.document().setDocumentMargin(0)
-        self.source_browser.document().setDefaultStyleSheet(_OVERVIEW_DOC_STYLESHEET)
+        self.source_browser.document().setDefaultStyleSheet(_overview_doc_stylesheet())
         source_font = self.source_browser.font()
         source_font.setPixelSize(14)
         self.source_browser.setFont(source_font)
-        self.source_browser.setStyleSheet(thin_browser_qss("sourceBrowser"))
         self.source_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.source_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.source_browser.setMinimumHeight(120)
@@ -500,11 +411,10 @@ class OverviewPage(QWidget):
         self.message_browser.setOpenExternalLinks(False)
         self.message_browser.setFrameShape(QTextBrowser.Shape.NoFrame)
         self.message_browser.document().setDocumentMargin(0)
-        self.message_browser.document().setDefaultStyleSheet(_OVERVIEW_DOC_STYLESHEET)
+        self.message_browser.document().setDefaultStyleSheet(_overview_doc_stylesheet())
         base_font = self.message_browser.font()
         base_font.setPixelSize(14)
         self.message_browser.setFont(base_font)
-        self.message_browser.setStyleSheet(thin_browser_qss("readingBrowser"))
         self.message_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.message_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.message_browser.setMinimumHeight(160)
@@ -512,9 +422,6 @@ class OverviewPage(QWidget):
 
         terms_section = QFrame()
         terms_section.setObjectName("termsSection")
-        terms_section.setStyleSheet(
-            f"QFrame#termsSection {{ border-top: 1px solid {BORDER}; background: transparent; }}"
-        )
         terms_layout = QVBoxLayout(terms_section)
         terms_layout.setContentsMargins(0, 8, 0, 0)
         terms_layout.setSpacing(4)
@@ -524,49 +431,20 @@ class OverviewPage(QWidget):
         self.context_terms.setWordWrap(True)
         self.context_terms.setMinimumHeight(28)
         self.context_terms.setMaximumHeight(72)
-        self.context_terms.setStyleSheet(
-            f"""
-            QLabel#contextTerms {{
-                background: transparent;
-                color: {TEXT_SECONDARY};
-                padding: 2px 0;
-            }}
-            """
-        )
         terms_layout.addWidget(self.context_terms)
         v.addWidget(terms_section)
 
         composer = QFrame()
         composer.setObjectName("followupComposer")
-        composer.setStyleSheet(
-            f"QFrame#followupComposer {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
-            f"border-radius: {RADIUS_LG}; }}"
-        )
         input_row = QHBoxLayout(composer)
         input_row.setContentsMargins(8, 5, 8, 5)
         input_row.setSpacing(8)
         composer.setMinimumHeight(42)
         self.followup_input = QLineEdit()
+        self.followup_input.setObjectName("transparentInput")
         self.followup_input.setPlaceholderText("继续问这条内容...")
-        self.followup_input.setStyleSheet(
-            "QLineEdit { padding: 6px 8px; border: none; background: transparent; }"
-        )
         self.followup_input.returnPressed.connect(self.send_followup)
         self.send_followup_button = _SendButton()
-        self.send_followup_button.setStyleSheet(
-            f"""
-            QPushButton#primaryButton {{
-                background: {BORDER};
-                color: {MUTED};
-                border: 0;
-                border-radius: 15px;
-                padding: 0;
-            }}
-            QPushButton#primaryButton[active="true"] {{ background: {PRIMARY}; color: #fff; }}
-            QPushButton#primaryButton[active="true"]:hover {{ background: {PRIMARY_DARK}; }}
-            QPushButton#primaryButton:disabled {{ background: {BORDER_LIGHT}; color: {DISABLED}; }}
-            """
-        )
         self.send_followup_button.setProperty("active", False)
         self.send_followup_button.setToolTip("发送")
         self.send_followup_button.setAccessibleName("发送")
@@ -578,6 +456,17 @@ class OverviewPage(QWidget):
         self.followup_input.setEnabled(False)
         self.send_followup_button.setEnabled(False)
         return panel
+
+    def refresh_theme(self) -> None:
+        sheet = _overview_doc_stylesheet()
+        self.source_browser.document().setDefaultStyleSheet(sheet)
+        self.message_browser.document().setDefaultStyleSheet(sheet)
+        self.time_filter_combo._apply_popup_palette()
+        self.domain_filter_combo._apply_popup_palette()
+        self._render_source_browser()
+        self._render_conversation()
+        self.session_list.viewport().update()
+        self.send_followup_button.update()
 
     def refresh(self) -> None:
         self.refresh_domain_filter()
@@ -749,13 +638,13 @@ class OverviewPage(QWidget):
 
         dialog = QDialog(self)
         dialog.setWindowTitle("原始截图")
-        dialog.setStyleSheet(f"QDialog {{ background: {BG}; }}")
+        dialog.setStyleSheet(f"QDialog {{ background: {_theme.BG}; }}")
         dialog_layout = QVBoxLayout(dialog)
         dialog_layout.setContentsMargins(10, 10, 10, 10)
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setStyleSheet(
-            f"QScrollArea {{ background: {BG}; border: none; }}"
+            f"QScrollArea {{ background: {_theme.BG}; border: none; }}"
         )
         image_label = QLabel()
         image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -855,7 +744,7 @@ class OverviewPage(QWidget):
                     explanation=pending.get("explanation", ""),
                 ))
             else:
-                parts.append(f'<div class="body-line" style="color:{MUTED};">思考中…</div>')
+                parts.append(f'<div class="body-line" style="color:{_theme.MUTED};">思考中…</div>')
             parts.append('</div>')
 
         self.message_browser.setHtml("".join(parts))
@@ -921,7 +810,7 @@ class OverviewPage(QWidget):
         self._update_send_button_state()
         if payload.get("error"):
             self.message_browser.insertHtml(
-                f'<div class="body-line" style="color:{DANGER};">{payload["error"]}</div>'
+                f'<div class="body-line" style="color:{_theme.DANGER};">{payload["error"]}</div>'
             )
         else:
             self.refresh_sessions()

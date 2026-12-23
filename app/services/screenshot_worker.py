@@ -123,6 +123,13 @@ def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
     import tkinter as tk
 
     root, canvas = _create_overlay(bounds)
+    hint_id = canvas.create_text(
+        int(bounds["width"]) // 2,
+        42,
+        text="拖拽框选区域 · 右键或 Esc 取消",
+        fill="#f8fafc",
+        font=("Microsoft YaHei UI", 12, "bold"),
+    )
     state = {
         "start_x": 0,
         "start_y": 0,
@@ -159,6 +166,7 @@ def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
             update_selection(*pending_drag)
 
     def on_press(event) -> None:
+        canvas.itemconfigure(hint_id, state="hidden")
         state["start_x"] = event.x
         state["start_y"] = event.y
         state["dragging"] = True
@@ -167,7 +175,7 @@ def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
             event.y,
             event.x,
             event.y,
-            outline="#1689ff",
+            outline="#0A7AFF",
             width=2,
         )
         state["size_id"] = canvas.create_text(

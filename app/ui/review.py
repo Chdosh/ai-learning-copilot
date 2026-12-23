@@ -17,55 +17,38 @@ from PySide6.QtWidgets import (
 
 from app.services.history_store import TermRecord
 from app.services.knowledge_base import KnowledgeBase
-from app.ui.theme import (
-    BG,
-    DANGER,
-    DANGER_BORDER,
-    DANGER_SOFT,
-    MUTED,
-    PRIMARY,
-    RADIUS_MD,
-    SUCCESS,
-    SUCCESS_BORDER,
-    SUCCESS_SOFT,
-    SURFACE_MUTED,
-    TEXT,
-    TEXT_SECONDARY,
-    UI_FONT_QSS,
-    apply_primary_button_style,
-    badge_qss,
-    button_qss,
-    create_card,
-    link_button_qss,
-)
+from app.ui import theme as _theme
+from app.ui.theme import apply_primary_button_style, create_card
 
-_GRADE_STYLES = {
-    "forgot": f"""
-        QPushButton {{
-            background: {DANGER_SOFT};
-            border: 1px solid {DANGER_BORDER};
-            border-radius: {RADIUS_MD};
-            padding: 8px 14px;
-            color: {DANGER};
-            font-weight: 600;
-        }}
-        QPushButton:hover {{ background: {DANGER_BORDER}; }}
-        QPushButton:disabled {{ background: {SURFACE_MUTED}; border-color: transparent; color: {MUTED}; }}
-    """,
-    "fuzzy": button_qss(),
-    "remember": f"""
-        QPushButton {{
-            background: {SUCCESS_SOFT};
-            border: 1px solid {SUCCESS_BORDER};
-            border-radius: {RADIUS_MD};
-            padding: 8px 14px;
-            color: {SUCCESS};
-            font-weight: 600;
-        }}
-        QPushButton:hover {{ background: {SUCCESS_BORDER}; }}
-        QPushButton:disabled {{ background: {SURFACE_MUTED}; border-color: transparent; color: {MUTED}; }}
-    """,
-}
+
+def _grade_styles() -> dict[str, str]:
+    return {
+        "forgot": f"""
+            QPushButton {{
+                background: {_theme.DANGER_SOFT};
+                border: 1px solid {_theme.DANGER_BORDER};
+                border-radius: {_theme.RADIUS_MD};
+                padding: 8px 14px;
+                color: {_theme.DANGER};
+                font-weight: 600;
+            }}
+            QPushButton:hover {{ background: {_theme.DANGER_BORDER}; }}
+            QPushButton:disabled {{ background: {_theme.SURFACE_MUTED}; border-color: transparent; color: {_theme.MUTED}; }}
+        """,
+        "fuzzy": _theme.button_qss(),
+        "remember": f"""
+            QPushButton {{
+                background: {_theme.SUCCESS_SOFT};
+                border: 1px solid {_theme.SUCCESS_BORDER};
+                border-radius: {_theme.RADIUS_MD};
+                padding: 8px 14px;
+                color: {_theme.SUCCESS};
+                font-weight: 600;
+            }}
+            QPushButton:hover {{ background: {_theme.SUCCESS_BORDER}; }}
+            QPushButton:disabled {{ background: {_theme.SURFACE_MUTED}; border-color: transparent; color: {_theme.MUTED}; }}
+        """,
+    }
 
 
 class ReviewDialog(QDialog):
@@ -78,9 +61,7 @@ class ReviewDialog(QDialog):
         self.knowledge_base = knowledge_base
         self.setWindowTitle("今日复习")
         self.setMinimumSize(480, 400)
-        self.setStyleSheet(
-            f"QDialog {{ background: {BG}; color: {TEXT}; font-family: {UI_FONT_QSS}; }}"
-        )
+        self.setStyleSheet(_theme.build_app_style())
         self._queue = knowledge_base.list_due_terms(limit=100)
         self._index = 0
         self._reviewed = 0
@@ -96,7 +77,7 @@ class ReviewDialog(QDialog):
 
         self.progress_label = QLabel("")
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.progress_label.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        self.progress_label.setStyleSheet(f"color: {_theme.MUTED}; font-size: 12px;")
         layout.addWidget(self.progress_label)
 
         card = create_card("reviewCard")
@@ -107,33 +88,35 @@ class ReviewDialog(QDialog):
         self.term_label = QLabel("")
         self.term_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.term_label.setWordWrap(True)
-        self.term_label.setStyleSheet(f"font-size: 22px; color: {TEXT}; font-weight: 600;")
+        self.term_label.setStyleSheet(f"font-size: 22px; color: {_theme.TEXT}; font-weight: 600;")
         card_layout.addWidget(self.term_label)
 
         self.domain_label = QLabel("")
         self.domain_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.domain_label.setStyleSheet(badge_qss("neutral"))
+        self.domain_label.setProperty("badge", "neutral")
         card_layout.addWidget(self.domain_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.answer_panel = QWidget()
+        self.answer_panel.setObjectName("answerPanel")
+        self.answer_panel.setStyleSheet("QWidget#answerPanel { background: transparent; }")
         answer_layout = QVBoxLayout(self.answer_panel)
         answer_layout.setContentsMargins(0, 8, 0, 0)
         answer_layout.setSpacing(6)
         self.chinese_label = QLabel("")
         self.chinese_label.setWordWrap(True)
-        self.chinese_label.setStyleSheet(f"color: {TEXT}; font-size: 14px;")
+        self.chinese_label.setStyleSheet(f"color: {_theme.TEXT}; font-size: 14px;")
         answer_layout.addWidget(self.chinese_label)
         self.explanation_label = QLabel("")
         self.explanation_label.setWordWrap(True)
-        self.explanation_label.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 13px;")
+        self.explanation_label.setStyleSheet(f"color: {_theme.TEXT_SECONDARY}; font-size: 13px;")
         answer_layout.addWidget(self.explanation_label)
         self.example_label = QLabel("")
         self.example_label.setWordWrap(True)
-        self.example_label.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        self.example_label.setStyleSheet(f"color: {_theme.MUTED}; font-size: 12px;")
         answer_layout.addWidget(self.example_label)
         self.source_button = QPushButton("")
+        self.source_button.setObjectName("linkButton")
         self.source_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.source_button.setStyleSheet(link_button_qss())
         self.source_button.clicked.connect(self._open_source)
         self.source_button.hide()
         answer_layout.addWidget(self.source_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -152,9 +135,10 @@ class ReviewDialog(QDialog):
         self.forgot_button = QPushButton("忘了")
         self.fuzzy_button = QPushButton("模糊")
         self.remember_button = QPushButton("记得")
-        self.forgot_button.setStyleSheet(_GRADE_STYLES["forgot"])
-        self.fuzzy_button.setStyleSheet(_GRADE_STYLES["fuzzy"])
-        self.remember_button.setStyleSheet(_GRADE_STYLES["remember"])
+        grade_styles = _grade_styles()
+        self.forgot_button.setStyleSheet(grade_styles["forgot"])
+        self.fuzzy_button.setStyleSheet(grade_styles["fuzzy"])
+        self.remember_button.setStyleSheet(grade_styles["remember"])
         self.forgot_button.clicked.connect(lambda: self._grade(0))
         self.fuzzy_button.clicked.connect(lambda: self._grade(1))
         self.remember_button.clicked.connect(lambda: self._grade(2))
@@ -223,7 +207,7 @@ class ReviewDialog(QDialog):
         else:
             self.progress_label.setText("今天没有待复习的术语。收藏术语后会按遗忘曲线安排复习。")
         self.term_label.setText("🎉")
-        self.term_label.setStyleSheet(f"font-size: 28px; color: {PRIMARY};")
+        self.term_label.setStyleSheet(f"font-size: 28px; color: {_theme.PRIMARY};")
         self.domain_label.setText("")
         self.answer_panel.hide()
         self.reveal_button.setText("关闭")
