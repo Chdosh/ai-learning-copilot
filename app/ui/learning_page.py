@@ -86,7 +86,7 @@ class LearningPage(QWidget):
             QSizePolicy.Policy.Minimum,
         )
         centered_layout = QHBoxLayout(centered)
-        centered_layout.setContentsMargins(20, 16, 20, 16)
+        centered_layout.setContentsMargins(24, 18, 24, 18)
         centered_layout.addStretch(1)
         content = QWidget()
         content.setMaximumWidth(1180)
@@ -96,9 +96,18 @@ class LearningPage(QWidget):
         )
         centered_layout.addWidget(content, 100)
         centered_layout.addStretch(1)
-        columns = QHBoxLayout(content)
+        page_stack = QVBoxLayout(content)
+        page_stack.setContentsMargins(0, 0, 0, 0)
+        page_stack.setSpacing(14)
+
+        page_heading = QLabel("学习")
+        page_heading.setObjectName("pageTitle")
+        page_heading.setFixedHeight(32)
+        page_stack.addWidget(page_heading, 0)
+
+        columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(14)
+        columns.setSpacing(16)
         self.content_widget = content
         self.content_layout = columns
         self.accumulation_card = self._build_accumulation_card()
@@ -111,12 +120,12 @@ class LearningPage(QWidget):
         )
         self.right_panel = QWidget()
         self.right_panel.setObjectName("learningRightPanel")
-        self.right_panel.setMinimumWidth(230)
-        self.right_panel.setMaximumWidth(300)
+        self.right_panel.setMinimumWidth(250)
+        self.right_panel.setMaximumWidth(316)
         self.right_panel.setStyleSheet("QWidget#learningRightPanel { background: transparent; }")
         self.right_layout = QVBoxLayout(self.right_panel)
         self.right_layout.setContentsMargins(0, 0, 0, 0)
-        self.right_layout.setSpacing(12)
+        self.right_layout.setSpacing(14)
         self.right_layout.addWidget(self.review_card)
         self.right_layout.addWidget(self.tips_card)
         self.right_layout.addStretch(1)
@@ -125,6 +134,7 @@ class LearningPage(QWidget):
             0,
             Qt.AlignmentFlag.AlignTop,
         )
+        page_stack.addLayout(columns, 1)
         scroll.setWidget(centered)
         self._scroll_area = scroll
         outer.addWidget(scroll)
@@ -138,7 +148,7 @@ class LearningPage(QWidget):
         card = self._build_card()
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(8)
         layout.addWidget(section_title("知识积累"))
 
@@ -216,16 +226,23 @@ class LearningPage(QWidget):
         row.setObjectName("accumulationRow")
         row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         box = QVBoxLayout(row)
-        box.setContentsMargins(2, 10, 2, 12)
+        box.setContentsMargins(2, 12, 2, 14)
         box.setSpacing(6)
 
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
         title = QLabel(_term_display_name(item.term.term, item.term.chinese_name))
         title.setStyleSheet(
-            f"color: {_theme.TEXT}; font-size: 14px; font-weight: 600; background: transparent;"
+            f"color: {_theme.TEXT}; font-size: 15px; font-weight: 600; background: transparent;"
         )
         title.setWordWrap(True)
         title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        box.addWidget(title)
+        title_row.addWidget(title, 1)
+        domain_pill = QLabel(item.term.domain or "通用")
+        domain_pill.setStyleSheet(_theme.badge_qss("neutral"))
+        title_row.addWidget(domain_pill, 0, Qt.AlignmentFlag.AlignTop)
+        box.addLayout(title_row)
 
         explanation_text = item.term.beginner_explanation.strip()
         if explanation_text:
@@ -238,23 +255,16 @@ class LearningPage(QWidget):
             box.addWidget(explanation)
 
         captured_at = item.latest_capture_at.replace("T", " ")[:16]
-        meta = QLabel(
-            f"{item.term.domain or '通用'} · 积累于 {captured_at} · {item.source_count} 条来源"
-        )
+        meta_parts = [f"{item.term.domain or '通用'} · 积累于 {captured_at}", f"{item.source_count} 条来源"]
+        if item.reasons:
+            meta_parts.extend(item.reasons)
+        meta = QLabel(" · ".join(meta_parts))
         meta.setStyleSheet(
             f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent;"
         )
         meta.setWordWrap(True)
         meta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         box.addWidget(meta)
-
-        reason = QLabel(" · ".join(item.reasons))
-        reason.setStyleSheet(
-            f"color: {_theme.TEXT_SECONDARY}; font-size: {_theme.FONT_MICRO}; background: transparent;"
-        )
-        reason.setWordWrap(True)
-        reason.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        box.addWidget(reason)
 
         source_title = " ".join(item.latest_capture_title.split())
         if len(source_title) > 72:
@@ -468,20 +478,34 @@ class LearningPage(QWidget):
     def _build_review_card(self) -> QFrame:
         card = self._build_card()
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(section_title("今日复习"))
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(section_title("今日复习"))
+        header.addStretch(1)
+        self.review_status_badge = QLabel("● 已完成")
+        self.review_status_badge.setProperty("badge", "success")
+        header.addWidget(self.review_status_badge)
+        layout.addLayout(header)
+
+        metric_row = QHBoxLayout()
+        metric_row.setSpacing(10)
+        self.due_count_label = QLabel("0")
+        self.due_count_label.setProperty("role", "heroValue")
+        metric_row.addWidget(self.due_count_label)
         self.due_label = QLabel("0 个术语待复习")
-        self.due_label.setProperty("role", "secondary")
-        row.addWidget(self.due_label, 1)
+        self.due_label.setProperty("role", "muted")
+        self.due_label.setWordWrap(True)
+        metric_row.addWidget(self.due_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(metric_row)
+
         self.review_button = QPushButton("开始复习")
         apply_primary_button_style(self.review_button)
+        self.review_button.setFixedHeight(36)
         self.review_button.clicked.connect(self._open_review)
-        row.addWidget(self.review_button)
-        layout.addLayout(row)
+        layout.addWidget(self.review_button)
         return card
 
     def _open_review(self) -> None:
@@ -495,7 +519,7 @@ class LearningPage(QWidget):
     def _build_tips_card(self) -> QFrame:
         card = self._build_card()
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
 
         header = QHBoxLayout()
@@ -503,11 +527,13 @@ class LearningPage(QWidget):
         header.addWidget(section_title("学习建议"))
         header.addStretch(1)
         self.tips_scope_combo = ChevronComboBox()
+        self.tips_scope_combo.setObjectName("pillCombo")
+        self.tips_scope_combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.tips_scope_combo.addItem("待处理", "pending")
         self.tips_scope_combo.addItem("已完成", "done")
         self.tips_scope_combo.addItem("全部", "")
-        self.tips_scope_combo.setFixedWidth(88)
-        self.tips_scope_combo.setFixedHeight(28)
+        self.tips_scope_combo.setFixedWidth(98)
+        self.tips_scope_combo.setFixedHeight(30)
         self.tips_scope_combo.setToolTip("按状态筛选建议")
         self.tips_scope_combo.currentIndexChanged.connect(self.refresh_tips)
         header.addWidget(self.tips_scope_combo)
@@ -594,10 +620,17 @@ class LearningPage(QWidget):
     def refresh(self) -> None:
         self.refresh_accumulation()
         due = self.knowledge_base.count_due_terms()
+        self.due_count_label.setText(str(due))
         if due > 0:
             self.due_label.setText(f"{due} 个术语待复习")
             self.review_button.setText(f"开始复习 ({due})")
+            self.review_status_badge.setText("● 待复习")
+            self.review_status_badge.setProperty("badge", "primary")
         else:
             self.due_label.setText("今天没有待复习的术语")
             self.review_button.setText("开始复习")
+            self.review_status_badge.setText("● 已清零")
+            self.review_status_badge.setProperty("badge", "success")
+        self.review_status_badge.style().unpolish(self.review_status_badge)
+        self.review_status_badge.style().polish(self.review_status_badge)
         self.refresh_tips()

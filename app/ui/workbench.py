@@ -210,22 +210,32 @@ class WorkbenchPage(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         centered = QWidget()
         centered_layout = QHBoxLayout(centered)
-        centered_layout.setContentsMargins(20, 16, 20, 16)
+        centered_layout.setContentsMargins(24, 18, 24, 18)
         centered_layout.addStretch(1)
         content = QWidget()
         content.setMaximumWidth(1120)
         centered_layout.addWidget(content, 100)
         centered_layout.addStretch(1)
-        columns = QHBoxLayout(content)
+        page_stack = QVBoxLayout(content)
+        page_stack.setContentsMargins(0, 0, 0, 0)
+        page_stack.setSpacing(14)
+
+        page_heading = QLabel("工作台")
+        page_heading.setObjectName("pageTitle")
+        page_heading.setFixedHeight(32)
+        page_stack.addWidget(page_heading, 0)
+
+        columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(16)
+        page_stack.addLayout(columns, 1)
         self.content_widget = content
         self.content_layout = columns
 
         # 左侧只承担快速切换：预设选择即生效，不出现编辑/保存动作。
         self.quick_card = self._build_card("quickDirectionCard")
         quick_layout = QVBoxLayout(self.quick_card)
-        quick_layout.setContentsMargins(18, 16, 18, 18)
+        quick_layout.setContentsMargins(22, 18, 22, 20)
         quick_layout.setSpacing(10)
         quick_layout.addWidget(section_title("快速方向"))
 
@@ -287,7 +297,7 @@ class WorkbenchPage(QWidget):
         # 右侧才放自定义、编辑、保存和智能识别，避免污染预设路径。
         self.custom_card = self._build_card("customDirectionCard")
         custom_layout = QVBoxLayout(self.custom_card)
-        custom_layout.setContentsMargins(18, 16, 18, 18)
+        custom_layout.setContentsMargins(22, 18, 22, 20)
         custom_layout.setSpacing(10)
         custom_layout.addWidget(section_title("自定义与智能识别"))
         custom_help = QLabel("需要自定义名称、回答偏好，或让系统从一段内容判断领域与场景时再展开。")
@@ -450,8 +460,10 @@ class WorkbenchPage(QWidget):
     @staticmethod
     def _build_preset_combo(presets: list[str], tooltip: str) -> ChevronComboBox:
         combo = ChevronComboBox()
+        combo.setObjectName("pillCombo")
+        combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         combo.addItems(presets)
-        combo.setMinimumHeight(34)
+        combo.setFixedHeight(36)
         combo.setToolTip(tooltip)
         return combo
 
@@ -461,7 +473,7 @@ class WorkbenchPage(QWidget):
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         combo.addItems(presets)
-        combo.setMinimumHeight(32)
+        combo.setFixedHeight(34)
         combo.setToolTip(tooltip)
         return combo
 

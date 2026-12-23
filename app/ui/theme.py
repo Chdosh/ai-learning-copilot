@@ -14,14 +14,15 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGraphicsDropShadowEffect,
     QLabel,
     QPushButton,
     QWidget,
 )
 
-# ---- 浅色 / 深色双色板（FlClash 风格） ----
+# ---- 浅色 / 深色双色板（FlClash Material 3 风格） ----
 LIGHT_PALETTE: dict[str, object] = {
-    "PRIMARY": "#0A7AFF",
+    "PRIMARY": "#007AFF",
     "PRIMARY_DARK": "#0062D6",
     "PRIMARY_SOFT": "#E8F2FF",
     "PRIMARY_BORDER": "#C5DFFF",
@@ -29,30 +30,30 @@ LIGHT_PALETTE: dict[str, object] = {
     "TEXT_SECONDARY": "#374151",
     "MUTED": "#6B7280",
     "DISABLED": "#9CA3AF",
-    "BG": "#F2F4F8",
-    "SIDEBAR_BG": "#EBEEF4",
-    "SIDEBAR_ACTIVE": "#DCE4F0",
+    "BG": "#F4F6FA",
+    "SIDEBAR_BG": "#ECEFF4",
+    "SIDEBAR_ACTIVE": "#DCE5F3",
     "CARD": "#FFFFFF",
     "SURFACE_MUTED": "#EEF1F6",
     "SURFACE_HOVER": "#E4E9F2",
-    "BORDER": "#E4E8F0",
-    "BORDER_LIGHT": "#EEF1F6",
-    "CARD_BORDER": "#EAEFF6",
+    "BORDER": "#E5E9F0",
+    "BORDER_LIGHT": "#F0F2F7",
+    "CARD_BORDER": "#EEF1F6",
     "SCROLLBAR_HANDLE": "#CBD3DF",
     "SCROLLBAR_ACTIVE": "#8AB8FF",
     "SWITCH_OFF": "#CFD7E4",
     "SWITCH_OFF_HOVER": "#BFC8D8",
     "DANGER": "#DC2626",
-    "DANGER_SOFT": "#FEF2F2",
+    "DANGER_SOFT": "#FEE2E2",
     "DANGER_BORDER": "#FECACA",
     "SUCCESS": "#15803D",
-    "SUCCESS_SOFT": "#DCFCE7",
-    "SUCCESS_BORDER": "#BBF7D0",
+    "SUCCESS_SOFT": "#BBF7D0",
+    "SUCCESS_BORDER": "#86EFAC",
     "WARNING": "#B45309",
     "WARNING_SOFT": "#FEF3C7",
     "WARNING_BORDER": "#FDE68A",
-    "CHART_HEAT_LEVELS": ["#EAEEF5", "#CBE2FF", "#7BB6FF", "#0A7AFF", "#0056C4"],
-    "CHART_CATEGORICAL": ["#0A7AFF", "#22C55E", "#F59E0B", "#8B5CF6", "#06B6D4", "#9CA3AF"],
+    "CHART_HEAT_LEVELS": ["#EAEEF5", "#CBE2FF", "#7BB6FF", "#007AFF", "#0056C4"],
+    "CHART_CATEGORICAL": ["#007AFF", "#22C55E", "#F59E0B", "#8B5CF6", "#06B6D4", "#9CA3AF"],
 }
 
 DARK_PALETTE: dict[str, object] = {
@@ -127,25 +128,38 @@ CHART_HEAT_LEVELS: list[str] = list(LIGHT_PALETTE["CHART_HEAT_LEVELS"])  # type:
 CHART_CATEGORICAL: list[str] = list(LIGHT_PALETTE["CHART_CATEGORICAL"])  # type: ignore[arg-type]
 
 # ---- 圆角 / 字号 / 字体 ----
-RADIUS_SM = "8px"
-RADIUS_MD = "12px"
-RADIUS_LG = "16px"
+RADIUS_SM = "10px"
+RADIUS_MD = "14px"
+RADIUS_LG = "20px"
 RADIUS_PILL = "18px"
 
 FONT_MICRO = "12px"
 FONT_BODY = "13px"
 FONT_TITLE = "16px"
-FONT_HEADING = "20px"
+FONT_HEADING = "22px"
 
+# Windows 优先原生清晰字体（避免 CFF OpenType 字体在 Qt 小字号下出现笔画锯齿）
 UI_FONT_FAMILIES = [
-    "Source Han Sans CN",
-    "Noto Sans SC",
     "Microsoft YaHei UI",
-    "Microsoft YaHei",
     "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Noto Sans SC",
     "Arial",
 ]
 UI_FONT_QSS = ", ".join(f'"{family}"' for family in UI_FONT_FAMILIES)
+
+
+def apply_smooth_font(font: QFont, pixel_size: int | None = None) -> QFont:
+    """统一配置字体族、平滑抗锯齿与无像素强对齐，消除高分屏文字锯齿。"""
+    font.setFamilies(UI_FONT_FAMILIES)
+    if pixel_size is not None:
+        font.setPixelSize(pixel_size)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    font.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.PreferQuality
+    )
+    return font
 
 
 def get_theme_mode() -> str:
@@ -242,8 +256,8 @@ def badge_qss(tone: str = "neutral") -> str:
     }
     bg, fg = tones.get(tone, tones["neutral"])
     return (
-        f"background: {bg}; color: {fg}; border: 1px solid {bg}; "
-        f"border-radius: 8px; padding: 3px 9px; "
+        f"background: {bg}; color: {fg}; border: none; "
+        f"border-radius: 10px; padding: 3px 10px; "
         f"font-size: {FONT_MICRO}; font-weight: 600;"
     )
 
@@ -265,28 +279,51 @@ def nav_qss() -> str:
 
 
 def card_qss(object_name: str = "card") -> str:
+    border = f"1px solid {CARD_BORDER}" if _THEME_MODE == "dark" else "none"
     return f"""
     QFrame#{object_name} {{
         background: {CARD};
-        border: 1px solid {CARD_BORDER};
+        border: {border};
         border-radius: {RADIUS_LG};
     }}
     """
 
 
-def create_card(object_name: str = "card") -> QFrame:
-    """创建大圆角卡片；样式由全局 APP_STYLE 按 objectName 统一接管，支持热切主题。"""
+def apply_card_shadow(frame: QFrame) -> None:
+    """为卡片挂载 FlClash 风格的极柔和环境阴影（深色模式下自动关闭，靠明度层级区隔）。"""
+    effect = frame.graphicsEffect()
+    if not isinstance(effect, QGraphicsDropShadowEffect):
+        effect = QGraphicsDropShadowEffect(frame)
+        effect.setBlurRadius(22)
+        effect.setOffset(0, 4)
+        effect.setColor(QColor(15, 23, 42, 16))
+        frame.setGraphicsEffect(effect)
+    effect.setEnabled(_THEME_MODE != "dark")
+
+
+def refresh_card_shadows(root: QWidget) -> None:
+    """切主题后批量同步所有卡片阴影开关。"""
+    for frame in root.findChildren(QFrame):
+        if frame.property("card") is True:
+            apply_card_shadow(frame)
+
+
+def create_card(object_name: str = "card", *, shadow: bool = True) -> QFrame:
+    """创建 FlClash 风格大圆角悬浮白卡；样式由全局 APP_STYLE 统一接管，支持热切主题。"""
     frame = QFrame()
     frame.setObjectName(object_name)
     frame.setProperty("card", True)
     frame.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    if shadow:
+        apply_card_shadow(frame)
     return frame
 
 
 def section_title(text: str, *, accent: bool = True) -> QLabel:
+    """FlClash 风格干净卡片标题（无生硬蓝竖杠，靠清晰字重与留白建立层级）。"""
     label = QLabel(text)
     label.setObjectName("sectionTitle" if accent else "plainSectionTitle")
-    label.setFixedHeight(22)
+    label.setMinimumHeight(22)
     label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     return label
 
@@ -339,8 +376,9 @@ def thin_browser_qss(object_name: str) -> str:
 
 
 def build_app_style() -> str:
-    """按当前浅/深色板生成全局样式表（语义 objectName 集中管理，热切即生效）。"""
+    """按当前浅/深色板生成全局样式表（FlClash Material 3 风格，语义集中管理）。"""
     primary_fg = primary_soft_fg()
+    card_border = f"1px solid {CARD_BORDER}" if _THEME_MODE == "dark" else "none"
     return f"""
 QMainWindow, QWidget {{
     background: {BG};
@@ -357,23 +395,23 @@ QLabel#pageTitle {{ font-size: {FONT_HEADING}; font-weight: 700; color: {TEXT}; 
 QLabel#sectionTitle {{
     color: {TEXT};
     background: transparent;
-    border-left: 3px solid {PRIMARY};
-    padding-left: 8px;
+    font-size: 15px;
     font-weight: 600;
 }}
-QLabel#plainSectionTitle {{ color: {TEXT}; background: transparent; font-weight: 600; }}
+QLabel#plainSectionTitle {{ color: {TEXT_SECONDARY}; background: transparent; font-size: 13px; font-weight: 600; }}
 QLabel#statusBar {{
     background: {BG};
     color: {MUTED};
-    padding: 0 16px;
+    padding: 0 20px;
     font-size: {FONT_MICRO};
-    border-top: 1px solid {BORDER_LIGHT};
+    border: none;
 }}
 QLabel[role="muted"] {{ color: {MUTED}; font-size: {FONT_MICRO}; }}
 QLabel[role="secondary"] {{ color: {TEXT_SECONDARY}; }}
-QLabel[role="title"] {{ font-size: {FONT_TITLE}; color: {TEXT}; }}
-QLabel[role="kpiValue"] {{ color: {TEXT}; font-size: 22px; font-weight: 700; }}
-QLabel[role="statValue"] {{ color: {TEXT}; font-size: {FONT_BODY}; font-weight: 700; }}
+QLabel[role="title"] {{ font-size: 17px; font-weight: 700; color: {TEXT}; }}
+QLabel[role="kpiValue"] {{ color: {TEXT}; font-size: 26px; font-weight: 700; }}
+QLabel[role="heroValue"] {{ color: {TEXT}; font-size: 28px; font-weight: 700; }}
+QLabel[role="statValue"] {{ color: {TEXT}; font-size: 15px; font-weight: 700; }}
 QLabel[role="statCaption"] {{ color: {MUTED}; font-size: 11px; }}
 QLabel[role="danger"] {{ color: {DANGER}; font-size: {FONT_MICRO}; }}
 QLabel[role="success"] {{ color: {SUCCESS}; }}
@@ -389,12 +427,17 @@ QLabel[badge="danger"] {{ {badge_qss("danger")} }}
 QFrame#sidebar {{ background: {SIDEBAR_BG}; border: none; }}
 QFrame#sidebarCard {{
     background: {CARD};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_MD};
+    border: {card_border};
+    border-radius: 16px;
+}}
+QFrame#sidebarUtilPill {{
+    background: {CARD};
+    border: {card_border};
+    border-radius: 14px;
 }}
 QFrame[card="true"] {{
     background: {CARD};
-    border: 1px solid {CARD_BORDER};
+    border: {card_border};
     border-radius: {RADIUS_LG};
 }}
 QFrame#hDivider {{ color: {BORDER_LIGHT}; background: {BORDER_LIGHT}; max-height: 1px; }}
@@ -409,36 +452,37 @@ QWidget#sessionPanel {{ background: {BG}; border-right: 1px solid {BORDER_LIGHT}
 QWidget#advancedPanel {{ background: {CARD}; }}
 QWidget#termDetailPanel {{ background: transparent; border: none; }}
 QFrame#followupComposer {{
-    background: {CARD};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_LG};
+    background: {SURFACE_MUTED};
+    border: 1px solid transparent;
+    border-radius: 18px;
 }}
 QFrame#sourceComposer {{
     background: {SURFACE_MUTED};
-    border: 1px solid {BORDER};
-    border-radius: {RADIUS_LG};
+    border: 1px solid transparent;
+    border-radius: {RADIUS_MD};
 }}
-QFrame#termsSection {{ border-top: 1px solid {BORDER}; background: transparent; }}
+QFrame#termsSection {{ border-top: 1px solid {BORDER_LIGHT}; background: transparent; }}
 
 {input_qss()}
 QLineEdit#sessionSearch {{
-    padding: 7px 11px;
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_MD};
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 16px;
     background: {CARD};
     color: {TEXT};
 }}
 QLineEdit#sessionSearch:focus {{ border-color: {PRIMARY}; background: {CARD}; }}
 QLineEdit#termsSearch {{
-    padding: 0 11px;
+    padding: 0 14px;
     border: 1px solid transparent;
-    border-radius: {RADIUS_MD};
+    border-radius: 17px;
     background: {SURFACE_MUTED};
     color: {TEXT};
 }}
+QLineEdit#termsSearch:hover {{ background: {SURFACE_HOVER}; }}
 QLineEdit#termsSearch:focus {{ background: {CARD}; border-color: {PRIMARY}; }}
 QLineEdit#transparentInput {{
-    padding: 6px 8px;
+    padding: 6px 10px;
     border: none;
     background: transparent;
     color: {TEXT};
@@ -461,22 +505,31 @@ QTextEdit#readonlyBox {{
 QComboBox {{
     background: {SURFACE_MUTED};
     border: 1px solid transparent;
-    border-radius: 10px;
-    padding: 5px 18px 5px 9px;
+    border-radius: 14px;
+    padding: 0 24px 0 12px;
     color: {TEXT_SECONDARY};
-    min-height: 20px;
+    min-height: 30px;
 }}
-QComboBox:hover {{ background: {SURFACE_HOVER}; }}
-QComboBox:focus {{ background: {CARD}; border: 1px solid {PRIMARY}; }}
+QComboBox:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+QComboBox:focus {{ background: {SURFACE_MUTED}; border: 1px solid transparent; }}
+QComboBox#pillCombo {{
+    background: {SURFACE_MUTED};
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 0 22px 0 12px;
+    color: {TEXT_SECONDARY};
+}}
+QComboBox#pillCombo:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+QComboBox#pillCombo:focus {{ background: {SURFACE_MUTED}; border: 1px solid transparent; }}
 QComboBox#compactCombo {{
     background: {CARD};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_MD};
-    padding: 4px 16px 4px 7px;
+    border: 1px solid transparent;
+    border-radius: 13px;
+    padding: 0 16px 0 8px;
     color: {TEXT_SECONDARY};
 }}
-QComboBox#compactCombo:hover {{ border-color: {PRIMARY}; background: {CARD}; }}
-QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox#compactCombo:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+QComboBox::drop-down {{ border: none; width: 16px; }}
 QComboBox::down-arrow {{ image: none; width: 0px; height: 0px; border: none; }}
 QComboBox QAbstractItemView {{
     background: {CARD};
@@ -486,9 +539,9 @@ QComboBox QAbstractItemView {{
     padding: 4px;
 }}
 QComboBox QAbstractItemView::item {{
-    min-height: 26px;
+    min-height: 28px;
     padding: 4px 10px;
-    border-radius: {RADIUS_SM};
+    border-radius: 8px;
     color: {TEXT_SECONDARY};
     background: transparent;
 }}
@@ -497,23 +550,23 @@ QComboBox QAbstractItemView::item:selected {{
     background: {PRIMARY_SOFT};
     color: {PRIMARY};
 }}
-{button_qss(base=CARD, border=BORDER, hover_border=PRIMARY_BORDER)}
+{button_qss(base=SURFACE_MUTED, border="transparent", hover_border="transparent")}
 QPushButton#primaryButton {{
     background: {PRIMARY};
     color: #ffffff;
-    border: 1px solid {PRIMARY};
-    border-radius: {RADIUS_MD};
+    border: none;
+    border-radius: 14px;
+    min-height: 28px;
+    padding: 6px 18px;
     font-weight: 600;
 }}
 QPushButton#primaryButton:hover, QPushButton#primaryButton:pressed {{
     background: {PRIMARY_DARK};
-    border-color: {PRIMARY_DARK};
     color: #ffffff;
 }}
 QPushButton#primaryButton:disabled {{
     background: {SURFACE_MUTED};
     color: {DISABLED};
-    border-color: transparent;
 }}
 QPushButton#arrowSendButton {{
     background: {BORDER};
@@ -528,14 +581,16 @@ QPushButton#arrowSendButton:disabled {{ background: {BORDER_LIGHT}; color: {DISA
 QPushButton#dangerButton {{
     background: {DANGER_SOFT};
     color: {DANGER};
-    border: 1px solid {DANGER_BORDER};
-    border-radius: {RADIUS_MD};
+    border: none;
+    border-radius: 14px;
+    padding: 6px 14px;
+    font-weight: 500;
 }}
 QPushButton#dangerButton:hover {{ background: {DANGER_BORDER}; color: {DANGER}; }}
 QPushButton#softButton {{
     background: {SURFACE_MUTED};
-    border: 1px solid transparent;
-    border-radius: {RADIUS_MD};
+    border: none;
+    border-radius: 14px;
     padding: 6px 14px;
     color: {TEXT_SECONDARY};
     font-weight: 500;
@@ -545,8 +600,8 @@ QPushButton#softButton:checked {{ background: {PRIMARY}; color: #ffffff; }}
 QPushButton#linkButton {{
     background: transparent;
     border: none;
-    padding: 2px 4px;
-    border-radius: {RADIUS_SM};
+    padding: 2px 6px;
+    border-radius: 8px;
     color: {PRIMARY};
     text-align: left;
     font-weight: 500;
@@ -554,9 +609,9 @@ QPushButton#linkButton {{
 QPushButton#linkButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; }}
 QPushButton#settingsNavBtn {{
     text-align: left;
-    padding: 8px 12px;
+    padding: 9px 14px;
     border: 0;
-    border-radius: {RADIUS_MD};
+    border-radius: 12px;
     background: transparent;
     color: {TEXT_SECONDARY};
     font-weight: 500;
@@ -564,10 +619,10 @@ QPushButton#settingsNavBtn {{
 QPushButton#settingsNavBtn:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
 QPushButton#settingsNavBtn:checked {{ background: {CARD}; color: {PRIMARY}; font-weight: 600; }}
 QPushButton#clipboardSidebarBtn {{
-    background: {CARD};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_MD};
-    padding: 4px 8px;
+    background: {SURFACE_HOVER};
+    border: none;
+    border-radius: 16px;
+    padding: 5px 12px;
     color: {TEXT_SECONDARY};
     font-size: {FONT_MICRO};
     font-weight: 500;
@@ -575,58 +630,54 @@ QPushButton#clipboardSidebarBtn {{
 QPushButton#clipboardSidebarBtn:hover {{
     background: {PRIMARY_SOFT};
     color: {PRIMARY};
-    border-color: transparent;
 }}
 QPushButton#miniBtn {{
-    background: {CARD};
-    border: 1px solid {CARD_BORDER};
-    border-radius: {RADIUS_SM};
+    background: transparent;
+    border: none;
+    border-radius: 10px;
     padding: 0;
     min-width: 0;
     color: {TEXT_SECONDARY};
-    font-family: "Segoe UI", Arial, sans-serif;
     font-size: 12px;
     font-weight: 600;
 }}
 QPushButton#miniBtn:hover {{
     background: {PRIMARY_SOFT};
-    border-color: transparent;
     color: {PRIMARY};
 }}
 QPushButton#pageNavBtn {{
     background: {SURFACE_MUTED};
     border: none;
-    border-radius: {RADIUS_SM};
+    border-radius: 10px;
     padding: 0;
     color: {TEXT_SECONDARY};
-    font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
 }}
 QPushButton#pageNavBtn:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
 QPushButton#pageNavBtn:disabled {{ color: {DISABLED}; background: {SURFACE_MUTED}; }}
 QPushButton#followupFilter {{
-    background: {SURFACE_MUTED};
+    background: {CARD};
     border: none;
-    border-radius: {RADIUS_MD};
-    padding: 4px 8px;
+    border-radius: 14px;
+    padding: 4px 10px;
     color: {TEXT_SECONDARY};
     font-weight: 500;
 }}
 QPushButton#followupFilter:hover {{ background: {SURFACE_HOVER}; color: {PRIMARY}; }}
 QPushButton#followupFilter:checked {{ background: {PRIMARY}; color: #ffffff; font-weight: 600; }}
 QPushButton#deleteRecordButton {{
-    background: transparent;
-    border: 1px solid {DANGER_BORDER};
-    border-radius: {RADIUS_MD};
-    padding: 6px 12px;
+    background: {DANGER_SOFT};
+    border: none;
+    border-radius: 14px;
+    padding: 6px 14px;
     color: {DANGER};
+    font-weight: 500;
 }}
-QPushButton#deleteRecordButton:hover {{ background: {DANGER_SOFT}; }}
+QPushButton#deleteRecordButton:hover {{ background: {DANGER_BORDER}; }}
 QPushButton#deleteRecordButton:disabled {{
-    background: transparent;
+    background: {SURFACE_MUTED};
     color: {DISABLED};
-    border-color: {BORDER};
 }}
 
 QTableWidget, QTableWidget#termsTable {{
@@ -636,45 +687,58 @@ QTableWidget, QTableWidget#termsTable {{
     outline: 0;
     color: {TEXT};
 }}
-QTableWidget#termsTable QHeaderView {{ background: {CARD}; }}
+QTableWidget#termsTable QHeaderView {{ background: {CARD}; border: none; }}
 QTableWidget#termsTable QTableCornerButton::section {{ background: {CARD}; border: none; }}
 QHeaderView::section, QTableWidget#termsTable QHeaderView::section {{
     background: {CARD};
     border: none;
     border-bottom: 1px solid {BORDER_LIGHT};
-    padding: 6px 7px;
+    padding: 0 8px;
     color: {MUTED};
+    font-size: 12px;
     font-weight: 600;
 }}
 QTableWidget::item, QTableWidget#termsTable::item {{
     background: {CARD};
     color: {TEXT};
-    padding: 6px 7px;
+    padding: 4px 8px;
     border-bottom: 1px solid {BORDER_LIGHT};
 }}
 QTableWidget::item:selected, QTableWidget#termsTable::item:selected {{
     background: {PRIMARY_SOFT};
     color: {TEXT};
 }}
-QTabWidget::pane {{ border: none; }}
-QTabBar::tab {{ padding: 5px 12px; color: {MUTED}; background: transparent; border: none; }}
-QTabBar::tab:selected {{ color: {PRIMARY}; border-bottom: 2px solid {PRIMARY}; }}
+QTabWidget, QTabWidget > QWidget, QTabWidget QStackedWidget {{ background: transparent; }}
+QTabWidget::pane {{ border: none; background: transparent; margin-top: 6px; }}
+QTabBar::tab {{
+    padding: 5px 14px;
+    margin-right: 6px;
+    color: {MUTED};
+    background: transparent;
+    border: none;
+    border-radius: 12px;
+    font-weight: 500;
+}}
+QTabBar::tab:hover {{ background: {SURFACE_MUTED}; color: {TEXT}; }}
+QTabBar::tab:selected {{ background: {PRIMARY_SOFT}; color: {primary_fg}; font-weight: 600; }}
 
 QListWidget {{ background: {CARD}; border: none; outline: 0; color: {TEXT}; }}
 QListWidget::item {{ padding: 8px 10px; border-radius: {RADIUS_MD}; color: {TEXT}; }}
 QListWidget::item:selected {{ background: {PRIMARY_SOFT}; color: {TEXT}; }}
 QListWidget#sessionList, QListWidget#directionList {{ background: transparent; border: none; outline: 0; }}
 QListWidget#sessionList::item, QListWidget#directionList::item {{ background: transparent; border: none; padding: 0; }}
-QListWidget#directionList::item:selected {{ background: {PRIMARY_SOFT}; border-radius: 8px; }}
+QListWidget#directionList::item:selected {{ background: {PRIMARY_SOFT}; border-radius: 10px; }}
 QListWidget#termSourcesList {{ background: transparent; border: none; outline: 0; }}
-QListWidget#termSourcesList::item {{ padding: 4px 2px; color: {TEXT_SECONDARY}; }}
-QListWidget#termSourcesList::item:selected {{ background: {PRIMARY_SOFT}; color: {TEXT}; border-radius: 4px; }}
+QListWidget#termSourcesList::item {{ padding: 5px 8px; border-radius: 8px; color: {TEXT_SECONDARY}; }}
+QListWidget#termSourcesList::item:hover {{ background: {SURFACE_MUTED}; }}
+QListWidget#termSourcesList::item:selected {{ background: {PRIMARY_SOFT}; color: {TEXT}; }}
 
 QLabel#termReasonsLabel {{
     color: {primary_fg};
     background: {PRIMARY_SOFT};
-    border-radius: {RADIUS_SM};
-    padding: 4px 8px;
+    border-radius: 10px;
+    padding: 5px 10px;
+    font-size: {FONT_MICRO};
 }}
 
 {overlay_scrollbar_qss("termsOverlayScrollbar")}
@@ -682,8 +746,8 @@ QLabel#termReasonsLabel {{
 {thin_browser_qss("readingBrowser")}
 
 QScrollBar:vertical, QScrollBar:horizontal {{ border: none; background: transparent; margin: 4px; }}
-QScrollBar:vertical {{ width: 7px; }}
-QScrollBar:horizontal {{ height: 7px; }}
+QScrollBar:vertical {{ width: 6px; }}
+QScrollBar:horizontal {{ height: 6px; }}
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
     background: {SCROLLBAR_HANDLE};
     border-radius: 3px;
@@ -830,16 +894,17 @@ class NavButton(QPushButton):
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self.setMinimumHeight(36)
+        self.setMinimumHeight(40)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
 
     def sizeHint(self) -> QSize:  # noqa: N802
         base = super().sizeHint()
-        return QSize(max(96, base.width() + 28), max(36, base.height()))
+        return QSize(max(108, base.width() + 28), max(40, base.height()))
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
         rect = QRectF(self.rect()).adjusted(2, 1, -2, -1)
         checked = self.isChecked()
@@ -848,29 +913,29 @@ class NavButton(QPushButton):
         if checked:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(SIDEBAR_ACTIVE))
-            painter.drawRoundedRect(rect, 11, 11)
-            indicator = QRectF(rect.left() + 1, rect.center().y() - 9, 3.5, 18)
+            painter.drawRoundedRect(rect, 13, 13)
+            indicator = QRectF(rect.left() + 2, rect.center().y() - 9, 3.5, 18)
             painter.setBrush(QColor(PRIMARY))
             painter.drawRoundedRect(indicator, 1.75, 1.75)
         elif hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(SURFACE_HOVER))
-            painter.drawRoundedRect(rect, 11, 11)
+            painter.drawRoundedRect(rect, 13, 13)
 
         fg = QColor(PRIMARY if checked else (TEXT if hovered else TEXT_SECONDARY))
-        text_left = rect.left() + 14
+        text_left = rect.left() + 16
         if self.icon_name:
-            icon_rect = QRectF(rect.left() + 12, rect.center().y() - 8, 16, 16)
+            icon_rect = QRectF(rect.left() + 14, rect.center().y() - 8.5, 17, 17)
             draw_glyph(
                 painter,
                 self.icon_name,
                 icon_rect,
                 fg,
-                stroke=1.7 if checked else 1.45,
+                stroke=1.75 if checked else 1.5,
             )
-            text_left = icon_rect.right() + 9
+            text_left = icon_rect.right() + 10
 
-        font = QFont(self.font())
+        font = apply_smooth_font(QFont(self.font()))
         font.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Medium)
         painter.setFont(font)
         painter.setPen(QColor(TEXT if checked else fg))
@@ -890,8 +955,8 @@ class ToggleSwitch(QCheckBox):
         super().__init__(text, parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self._track_w = 44
-        self._track_h = 24
+        self._track_w = 48
+        self._track_h = 26
         self.setMinimumSize(self._track_w + 4, self._track_h + 4)
 
     def sizeHint(self) -> QSize:  # noqa: N802

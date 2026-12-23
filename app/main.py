@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import os
 import sys
+
+
+def _configure_windows_qt() -> None:
+    """在 Windows 高分屏上启用无锯齿 FreeType 字体引擎与精确 DPI 缩放。"""
+    if sys.platform == "win32" and not os.environ.get("QT_QPA_PLATFORM"):
+        os.environ["QT_QPA_PLATFORM"] = "windows:fontengine=freetype"
 
 
 def main() -> int:
@@ -9,12 +16,17 @@ def main() -> int:
 
         return screenshot_worker_main(sys.argv[2:])
 
-    from PySide6.QtCore import QLockFile, QTimer
+    _configure_windows_qt()
+
+    from PySide6.QtCore import QLockFile, Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from app.paths import DATA_DIR, ensure_app_dirs
     from app.ui.main_window import MainWindow
 
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
     ensure_app_dirs()
     lock = QLockFile(str(DATA_DIR / "app.lock"))
     lock.setStaleLockTime(0)

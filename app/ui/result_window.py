@@ -324,8 +324,7 @@ class ResultWindow(QWidget):
         self.text_browser.setFrameShape(QFrame.Shape.NoFrame)
         self.text_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.text_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        base_font = self.text_browser.font()
-        base_font.setPixelSize(self._font_size)
+        base_font = _theme.apply_smooth_font(self.text_browser.font(), self._font_size)
         self.text_browser.setFont(base_font)
         self.text_browser.document().setDefaultFont(base_font)
         self.text_browser.document().setDocumentMargin(2)
@@ -590,8 +589,8 @@ class ResultWindow(QWidget):
             }}
             QWidget#resultWindow QPushButton {{
                 min-height: 24px;
-                border-radius: {_theme.RADIUS_MD};
-                padding: 0 10px;
+                border-radius: 12px;
+                padding: 0 12px;
                 font-size: 12px;
                 background: {_theme.SURFACE_MUTED};
                 border: none;
@@ -1087,8 +1086,7 @@ class ResultWindow(QWidget):
         if size == current:
             return
         self._font_size = size
-        font = self.text_browser.font()
-        font.setPixelSize(size)
+        font = _theme.apply_smooth_font(self.text_browser.font(), size)
         self.text_browser.setFont(font)
         self.text_browser.document().setDefaultFont(font)
         self._refresh_document_font()

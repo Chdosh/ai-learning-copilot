@@ -89,9 +89,7 @@ class _EmptyHintMixin:
         if self.data:
             return False
         painter.setPen(QColor(_theme.MUTED))
-        f = painter.font()
-        f.setPixelSize(12)
-        painter.setFont(f)
+        painter.setFont(_theme.apply_smooth_font(painter.font(), 12))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, hint)
         return True
 
@@ -138,6 +136,7 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         if self._paint_empty_hint(painter, "暂无学习记录，截图识别后自动生成"):
             painter.end()
             return
@@ -147,9 +146,7 @@ class ActivityHeatmap(_EmptyHintMixin, QWidget):
 
         # 星期标签（一/三/五/日）
         painter.setPen(QColor(_theme.MUTED))
-        f = painter.font()
-        f.setPixelSize(11)
-        painter.setFont(f)
+        painter.setFont(_theme.apply_smooth_font(painter.font(), 11))
         for row, text in WEEKDAY_LABELS.items():
             rect = self._cell_rect(0, row)
             painter.drawText(
@@ -251,6 +248,7 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         if self._paint_empty_hint(painter, "暂无分类数据"):
             painter.end()
             return
@@ -276,8 +274,7 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(center, hole / 2, hole / 2)
         painter.setPen(QColor(_theme.TEXT))
-        f = painter.font()
-        f.setPixelSize(18)
+        f = _theme.apply_smooth_font(painter.font(), 18)
         f.setBold(True)
         painter.setFont(f)
         painter.drawText(

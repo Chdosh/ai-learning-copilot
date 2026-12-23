@@ -79,12 +79,13 @@ from app.ui.theme import (
     ChevronComboBox,
     NavButton,
     ToggleSwitch,
-    UI_FONT_FAMILIES,
     apply_primary_button_style,
+    apply_smooth_font,
     build_app_style,
     create_card,
     ensure_label_backgrounds_transparent,
     get_theme_mode,
+    refresh_card_shadows,
     section_title,
     set_theme_mode,
 )
@@ -173,7 +174,7 @@ class MainWindow(QMainWindow):
         self._terms_total = 0
         self._terms_pages = 1
         self._last_payload: dict = {}
-        self.ui_font_size = 11
+        self.ui_font_size = 13
         self._hotkey_error = ""
         self._ocr_status = None
         self._clipboard_monitor_enabled = False
@@ -205,8 +206,8 @@ class MainWindow(QMainWindow):
             self.result_window.set_manual_size(self.settings.bar_w, self.settings.bar_h)
 
         self.setWindowTitle("AI Learning Copilot")
-        self.resize(855, 550)
-        self.setMinimumSize(710, 455)
+        self.resize(960, 620)
+        self.setMinimumSize(760, 480)
         self._set_native_titlebar_color()
         self._apply_text_size()
         self._build_ui()
@@ -436,7 +437,7 @@ class MainWindow(QMainWindow):
         previous_signals_blocked = table.blockSignals(True)
         table.setUpdatesEnabled(False)
         try:
-            table.verticalHeader().setDefaultSectionSize(max(26, self.ui_font_size + 15))
+            table.verticalHeader().setDefaultSectionSize(max(38, self.ui_font_size + 25))
             table.setRowCount(len(page.items))
             for row, view_item in enumerate(page.items):
                 term = view_item.term
@@ -452,6 +453,8 @@ class MainWindow(QMainWindow):
                     item = QTableWidgetItem(value)
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     item.setData(Qt.ItemDataRole.UserRole, term.id)
+                    if column in (4, 5):
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     table.setItem(row, column, item)
 
             target_row = next(
@@ -568,6 +571,9 @@ class MainWindow(QMainWindow):
 
     def _update_terms_hscroll_buttons(self) -> None:
         bar = self.terms_table.horizontalScrollBar()
+        can_scroll = bar.maximum() > bar.minimum()
+        self.terms_hleft_button.setVisible(can_scroll)
+        self.terms_hright_button.setVisible(can_scroll)
         self.terms_hleft_button.setEnabled(bar.value() > bar.minimum())
         self.terms_hright_button.setEnabled(bar.value() < bar.maximum())
 
@@ -653,9 +659,9 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(128)
+        sidebar.setFixedWidth(148)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(10, 14, 10, 12)
+        sidebar_layout.setContentsMargins(12, 16, 12, 14)
         sidebar_layout.setSpacing(6)
 
         self.nav_buttons: list[QPushButton] = []
@@ -676,23 +682,29 @@ class MainWindow(QMainWindow):
         self._add_page(sidebar_layout, "工作台", self.workbench_page, icon_name="workbench")
         self._add_page(sidebar_layout, "统计", self._build_stats_page(), icon_name="stats")
         self._add_page(sidebar_layout, "设置", self._build_settings_page(), icon_name="settings")
-        sidebar_layout.addSpacing(6)
+        sidebar_layout.addSpacing(10)
         self.capture_sidebar_button = _primary_button("按下截图")
-        self.capture_sidebar_button.setFixedHeight(36)
+        self.capture_sidebar_button.setFixedHeight(38)
         self.capture_sidebar_button.setToolTip("开始截图并识别")
         self.capture_sidebar_button.clicked.connect(self.start_capture)
         sidebar_layout.addWidget(self.capture_sidebar_button)
 
         self.clipboard_sidebar_button = _ghost_button("解释剪贴板")
         self.clipboard_sidebar_button.setObjectName("clipboardSidebarBtn")
-        self.clipboard_sidebar_button.setFixedHeight(30)
+        self.clipboard_sidebar_button.setFixedHeight(34)
         self.clipboard_sidebar_button.setToolTip("直接解释剪贴板中的文本，绕过 OCR（快捷键可配置）")
         self.clipboard_sidebar_button.clicked.connect(self.explain_clipboard)
         sidebar_layout.addWidget(self.clipboard_sidebar_button)
 
-        font_row = QHBoxLayout()
-        font_row.setContentsMargins(2, 2, 2, 0)
-        font_row.setSpacing(5)
+        sidebar_layout.addStretch(1)
+
+        util_pill = QFrame()
+        util_pill.setObjectName("sidebarUtilPill")
+        util_pill.setProperty("card", True)
+        util_pill.setFixedHeight(34)
+        font_row = QHBoxLayout(util_pill)
+        font_row.setContentsMargins(4, 3, 4, 3)
+        font_row.setSpacing(2)
         smaller_font = _mini_button("A-")
         larger_font = _mini_button("A+")
         self.theme_toggle_button = _mini_button("浅" if get_theme_mode() == "dark" else "深")
@@ -700,8 +712,8 @@ class MainWindow(QMainWindow):
             "切换到浅色模式" if get_theme_mode() == "dark" else "切换到深色模式"
         )
         for btn in (smaller_font, larger_font, self.theme_toggle_button):
-            btn.setMinimumWidth(26)
-            btn.setMaximumWidth(40)
+            btn.setMinimumWidth(28)
+            btn.setMaximumWidth(48)
             btn.setFixedHeight(28)
         smaller_font.clicked.connect(lambda: self.adjust_text_size(-1))
         larger_font.clicked.connect(lambda: self.adjust_text_size(1))
@@ -709,29 +721,25 @@ class MainWindow(QMainWindow):
         font_row.addWidget(smaller_font, 1)
         font_row.addWidget(larger_font, 1)
         font_row.addWidget(self.theme_toggle_button, 1)
-        sidebar_layout.addLayout(font_row)
-        sidebar_layout.addStretch()
+        sidebar_layout.addWidget(util_pill)
 
         stats_card = QFrame()
         stats_card.setObjectName("sidebarCard")
+        stats_card.setProperty("card", True)
         stats_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         stats_grid = QGridLayout(stats_card)
-        stats_grid.setContentsMargins(10, 8, 10, 8)
-        stats_grid.setHorizontalSpacing(8)
+        stats_grid.setContentsMargins(12, 10, 12, 10)
+        stats_grid.setHorizontalSpacing(10)
         stats_grid.setVerticalSpacing(2)
-        stats_title = QLabel("概览")
-        stats_title.setProperty("role", "muted")
-        stats_grid.addWidget(stats_title, 0, 0, 1, 2)
         self.sidebar_stat_labels: dict[str, QLabel] = {}
         stat_items = [
             ("today_captures", "今日"),
             ("week_captures", "本周"),
-            ("month_captures", "本月"),
             ("total_terms", "术语"),
             ("favorite_terms", "收藏"),
         ]
         for index, (key, label_text) in enumerate(stat_items):
-            row = 1 + (index // 2) * 2
+            row = (index // 2) * 2
             column = index % 2
             value_label = QLabel("0")
             value_label.setProperty("role", "statValue")
@@ -741,6 +749,7 @@ class MainWindow(QMainWindow):
             stats_grid.addWidget(caption, row + 1, column)
             self.sidebar_stat_labels[key] = value_label
         sidebar_layout.addWidget(stats_card)
+        refresh_card_shadows(sidebar)
 
         main_area = QWidget()
         main_layout = QVBoxLayout(main_area)
@@ -760,26 +769,13 @@ class MainWindow(QMainWindow):
     def _apply_text_size(self) -> None:
         app = QApplication.instance()
         if app is not None:
-            font = app.font()
-            font.setFamilies(UI_FONT_FAMILIES)
-            font.setPixelSize(self.ui_font_size)
+            font = apply_smooth_font(app.font(), self.ui_font_size)
             app.setFont(font)
-        padding = max(3, self.ui_font_size - 7)
         self.setStyleSheet(
             build_app_style()
             + f"""
             QWidget {{
                 font-size: {self.ui_font_size}px;
-            }}
-            QTextEdit, QTextBrowser, QLineEdit {{
-                font-size: {self.ui_font_size}px;
-                padding: {padding}px;
-            }}
-            QTableWidget::item {{
-                padding: {padding}px;
-            }}
-            QHeaderView::section {{
-                padding: {padding}px;
             }}
             QLabel#denseDetail {{
                 font-size: {self.ui_font_size}px;
@@ -808,6 +804,7 @@ class MainWindow(QMainWindow):
             self.dark_mode_switch.blockSignals(prev)
         self._set_native_titlebar_color()
         self._apply_text_size()
+        refresh_card_shadows(self)
         if hasattr(self, "overview_page"):
             self.overview_page.refresh_theme()
         if hasattr(self, "learning_page"):
@@ -833,17 +830,7 @@ class MainWindow(QMainWindow):
     def _sync_terms_search_height(self) -> None:
         if not hasattr(self, "terms_search"):
             return
-        controls = [
-            control
-            for control in (
-                getattr(self, "terms_time_combo", None),
-                getattr(self, "terms_domain_combo", None),
-            )
-            if control is not None
-        ]
-        if not controls:
-            return
-        height = max(control.sizeHint().height() for control in controls)
+        height = max(34, self.ui_font_size + 21)
         self.terms_search.setFixedHeight(height)
         self.terms_time_combo.setFixedHeight(height)
         self.terms_domain_combo.setFixedHeight(height)
@@ -893,51 +880,57 @@ class MainWindow(QMainWindow):
     def _build_terms_page(self) -> QWidget:
         page = _page()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 10, 20, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(24, 18, 24, 14)
+        layout.setSpacing(14)
+
+        page_header = QHBoxLayout()
+        page_header.setContentsMargins(0, 0, 0, 0)
+        page_header.setSpacing(12)
+        page_header.addWidget(_page_title("术语本"))
+        page_header.addStretch(1)
+        self.terms_lint_button = _ghost_button("清理噪声")
+        self.terms_lint_button.setFixedHeight(32)
+        self.terms_lint_button.setToolTip("扫描许可样板、界面通用词和无解释低价值词条，勾选后批量清理并可屏蔽")
+        self.terms_lint_button.clicked.connect(self._open_noise_cleanup)
+        page_header.addWidget(self.terms_lint_button)
+        layout.addLayout(page_header)
 
         content = QHBoxLayout()
         content.setSpacing(16)
 
         table_card = create_card("termsTableCard")
         table_layout = QVBoxLayout(table_card)
-        table_layout.setContentsMargins(16, 12, 16, 12)
-        table_layout.setSpacing(8)
-        table_header_row = QHBoxLayout()
-        table_header_row.setSpacing(8)
-        table_header_row.addWidget(section_title("术语列表"))
-        table_header_row.addStretch(1)
-        self.terms_lint_button = _ghost_button("清理噪声")
-        self.terms_lint_button.setToolTip("扫描许可样板、界面通用词和无解释低价值词条，勾选后批量清理并可屏蔽")
-        self.terms_lint_button.clicked.connect(self._open_noise_cleanup)
-        table_header_row.addWidget(self.terms_lint_button)
-        table_layout.addLayout(table_header_row)
+        table_layout.setContentsMargins(18, 16, 18, 14)
+        table_layout.setSpacing(12)
 
         filter_row = QHBoxLayout()
-        filter_row.setSpacing(8)
+        filter_row.setSpacing(10)
         self.terms_search = QLineEdit()
         self.terms_search.setObjectName("termsSearch")
-        self.terms_search.setPlaceholderText("搜索术语")
-        self.terms_search.setMinimumWidth(84)
-        self.terms_search.setMaximumWidth(150)
+        self.terms_search.setPlaceholderText("搜索术语或中文名...")
+        self.terms_search.setMinimumWidth(110)
         self.terms_search.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self.terms_search.returnPressed.connect(self.refresh_terms)
-        filter_row.addWidget(self.terms_search, 1)
+        filter_row.addWidget(self.terms_search, 2)
         self.terms_time_combo = ChevronComboBox()
+        self.terms_time_combo.setObjectName("pillCombo")
+        self.terms_time_combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.terms_time_combo.addItem("全部时间", "")
         self.terms_time_combo.addItem("今天", "today")
         self.terms_time_combo.addItem("近 7 天", "7d")
         self.terms_time_combo.addItem("近 30 天", "30d")
-        self.terms_time_combo.setFixedWidth(92)
+        self.terms_time_combo.setFixedWidth(116)
         self.terms_time_combo.setToolTip("按最后一次真实学习时间筛选，列表始终按最新积累排序")
         self.terms_time_combo.currentIndexChanged.connect(self._set_terms_time_range)
         filter_row.addWidget(self.terms_time_combo)
         self.terms_domain_combo = ChevronComboBox()
+        self.terms_domain_combo.setObjectName("pillCombo")
+        self.terms_domain_combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.terms_domain_combo.addItem("全部领域", "")
-        self.terms_domain_combo.setMinimumWidth(104)
-        self.terms_domain_combo.setMaximumWidth(160)
+        self.terms_domain_combo.setMinimumWidth(112)
+        self.terms_domain_combo.setMaximumWidth(168)
         self.terms_domain_combo.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -957,7 +950,7 @@ class MainWindow(QMainWindow):
         self.terms_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.terms_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.terms_table.verticalHeader().setVisible(False)
-        self.terms_table.verticalHeader().setDefaultSectionSize(max(26, self.ui_font_size + 15))
+        self.terms_table.verticalHeader().setDefaultSectionSize(max(38, self.ui_font_size + 25))
         self.terms_table.setShowGrid(False)
         self.terms_table.setWordWrap(False)
         self.terms_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -965,18 +958,21 @@ class MainWindow(QMainWindow):
         self.terms_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.terms_table.itemSelectionChanged.connect(self._on_term_row_selected)
         table_header = self.terms_table.horizontalHeader()
+        table_header.setFixedHeight(36)
+        table_header.setMinimumHeight(36)
+        table_header.setHighlightSections(False)
         table_header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        table_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        table_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         table_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        table_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        table_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         table_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         table_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         table_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        table_header.resizeSection(0, 120)
-        table_header.resizeSection(1, 60)
-        table_header.resizeSection(2, 120)
-        table_header.resizeSection(4, 48)
-        table_header.resizeSection(5, 48)
+        table_header.resizeSection(0, 124)
+        table_header.resizeSection(1, 66)
+        table_header.resizeSection(2, 92)
+        table_header.resizeSection(4, 42)
+        table_header.resizeSection(5, 42)
         self.terms_table_card = table_card
         self.terms_scrollbar = self.terms_table.verticalScrollBar()
         self.terms_table_viewport = self.terms_table.viewport()
@@ -1002,7 +998,7 @@ class MainWindow(QMainWindow):
 
         table_layout.addWidget(self.terms_table, 1)
         table_bottom = QHBoxLayout()
-        table_bottom.setSpacing(6)
+        table_bottom.setSpacing(8)
         self.terms_hleft_button = _page_nav_button("<")
         self.terms_hleft_button.clicked.connect(lambda: self._terms_scroll_h(-1))
         table_bottom.addWidget(self.terms_hleft_button)
@@ -1011,12 +1007,14 @@ class MainWindow(QMainWindow):
         table_bottom.addWidget(self.terms_hright_button)
         table_bottom.addStretch(1)
         self.terms_prev_button = _ghost_button("上一页")
+        self.terms_prev_button.setFixedHeight(30)
         self.terms_prev_button.clicked.connect(lambda: self._terms_goto_page(self._terms_page - 1))
         table_bottom.addWidget(self.terms_prev_button)
         self.terms_page_label = QLabel("第 1/1 页")
         self.terms_page_label.setProperty("role", "muted")
         table_bottom.addWidget(self.terms_page_label)
         self.terms_next_button = _ghost_button("下一页")
+        self.terms_next_button.setFixedHeight(30)
         self.terms_next_button.clicked.connect(lambda: self._terms_goto_page(self._terms_page + 1))
         table_bottom.addWidget(self.terms_next_button)
         self.terms_table.horizontalScrollBar().rangeChanged.connect(
@@ -1024,10 +1022,9 @@ class MainWindow(QMainWindow):
         )
         table_layout.addLayout(table_bottom)
 
-        detail_panel = QWidget()
-        detail_panel.setObjectName("termDetailPanel")
+        detail_panel = create_card("termDetailCard")
         detail_layout = QVBoxLayout(detail_panel)
-        detail_layout.setContentsMargins(4, 0, 0, 0)
+        detail_layout.setContentsMargins(20, 18, 20, 16)
         detail_layout.setSpacing(10)
 
         term_header = QHBoxLayout()
@@ -1039,12 +1036,15 @@ class MainWindow(QMainWindow):
         self.term_domain_label = QLabel("-")
         self.term_domain_label.setObjectName("termDomainBadge")
         self.term_domain_label.setProperty("badge", "primary")
-        self.term_domain_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
-        )
-        term_header.addWidget(self.term_name_label, 1, Qt.AlignmentFlag.AlignBottom)
-        term_header.addWidget(self.term_domain_label, 0, Qt.AlignmentFlag.AlignBottom)
+        self.term_domain_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        term_header.addWidget(self.term_name_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        term_header.addWidget(self.term_domain_label, 0, Qt.AlignmentFlag.AlignVCenter)
         detail_layout.addLayout(term_header)
+
+        self.term_chinese_label = QLabel("中文名：-")
+        self.term_chinese_label.setProperty("role", "secondary")
+        self.term_chinese_label.setWordWrap(True)
+        detail_layout.addWidget(self.term_chinese_label)
 
         # P1-C：排序理由（由 KnowledgeBase 生成，UI 只展示，不重算）
         self.term_reasons_label = QLabel("")
@@ -1052,57 +1052,54 @@ class MainWindow(QMainWindow):
         self.term_reasons_label.setWordWrap(True)
         self.term_reasons_label.setVisible(False)
         detail_layout.addWidget(self.term_reasons_label)
-        self.term_chinese_label = QLabel("中文名：-")
-        self.term_count_label = QLabel("出现次数：-")
-        for label in (
-            self.term_chinese_label,
-            self.term_count_label,
-        ):
-            label.setWordWrap(True)
-            label.setObjectName("denseDetail")
-            label.setStyleSheet("line-height:1.4;")
-        detail_layout.addWidget(_field_title("中文名"))
-        detail_layout.addWidget(self.term_chinese_label)
 
-        # design_system 6.3：解释 / 例子互斥阅读用 Tab，节省垂直空间
+        # design_system 6.3：解释 / 例子互斥阅读用胶囊 Tab，节省垂直空间
         self.term_detail_tabs = QTabWidget()
         self.term_detail_tabs.setDocumentMode(True)
         self.term_explanation_label = _readonly_box("完整解释")
         self.term_example_label = _readonly_box("当前例子")
         self.term_detail_tabs.addTab(self.term_explanation_label, "完整解释")
         self.term_detail_tabs.addTab(self.term_example_label, "当前例子")
-        self.term_detail_tabs.setMinimumHeight(96)
+        self.term_detail_tabs.setMinimumHeight(110)
         detail_layout.addWidget(self.term_detail_tabs, 1)
 
-        detail_layout.addWidget(_field_title("出现次数"))
+        self.term_count_label = QLabel("出现次数：-")
+        self.term_count_label.setProperty("role", "muted")
+        self.term_count_label.setWordWrap(True)
         detail_layout.addWidget(self.term_count_label)
 
         detail_layout.addWidget(_field_title("出处"))
         self.term_sources_list = QListWidget()
         self.term_sources_list.setObjectName("termSourcesList")
-        self.term_sources_list.setMaximumHeight(84)
+        self.term_sources_list.setMaximumHeight(96)
         self.term_sources_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.term_sources_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.term_sources_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.term_sources_list.setToolTip("点击可跳转到该术语出现过的学习记录")
         self.term_sources_list.itemClicked.connect(self._on_term_source_clicked)
         detail_layout.addWidget(self.term_sources_list)
 
         term_buttons = QHBoxLayout()
+        term_buttons.setSpacing(8)
         self.favorite_button = _ghost_button("收藏")
+        self.favorite_button.setFixedHeight(32)
         self.favorite_button.clicked.connect(self._toggle_favorite)
         edit_button = _ghost_button("编辑")
+        edit_button.setFixedHeight(32)
         edit_button.clicked.connect(self._edit_selected_term)
         term_buttons.addWidget(self.favorite_button)
         term_buttons.addWidget(edit_button)
         delete_button = _danger_button("删除")
+        delete_button.setFixedHeight(32)
         delete_button.clicked.connect(self._delete_selected_term)
         term_buttons.addWidget(delete_button)
         term_buttons.addStretch(1)
         detail_layout.addLayout(term_buttons)
 
-        content.addWidget(table_card, 7)
-        table_card.setMinimumWidth(330)
-        content.addWidget(detail_panel, 4)
-        detail_panel.setMinimumWidth(180)
+        content.addWidget(table_card, 11)
+        table_card.setMinimumWidth(420)
+        content.addWidget(detail_panel, 6)
+        detail_panel.setMinimumWidth(220)
         self.terms_detail_panel = detail_panel
         layout.addLayout(content, 1)
         return page
@@ -1502,9 +1499,9 @@ class MainWindow(QMainWindow):
 
         settings_nav = QFrame()
         settings_nav.setObjectName("settingsNav")
-        settings_nav.setFixedWidth(232)
+        settings_nav.setFixedWidth(164)
         nav_layout = QVBoxLayout(settings_nav)
-        nav_layout.setContentsMargins(16, 28, 16, 16)
+        nav_layout.setContentsMargins(14, 24, 10, 16)
         nav_layout.setSpacing(4)
 
         self.settings_pages = QStackedWidget()
@@ -1572,8 +1569,8 @@ class MainWindow(QMainWindow):
         preset_layout.setContentsMargins(16, 14, 16, 14)
         preset_layout.setSpacing(8)
         preset_layout.addWidget(_card_title("一键填充常用服务商"))
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(8)
+        preset_grid = QGridLayout()
+        preset_grid.setSpacing(8)
         ai_presets = [
             ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-v4-flash", ""),
             ("DeepSeek Pro", "https://api.deepseek.com/v1", "deepseek-v4-pro", ""),
@@ -1582,17 +1579,17 @@ class MainWindow(QMainWindow):
             ("Ollama", "http://localhost:11434/v1", "qwen3", "ollama"),
             ("LM Studio", "http://localhost:1234/v1", "local-model", "lm-studio"),
         ]
-        for label_text, preset_url, preset_model, placeholder_key in ai_presets:
+        for idx, (label_text, preset_url, preset_model, placeholder_key) in enumerate(ai_presets):
             btn = _ghost_button(label_text)
+            btn.setFixedHeight(32)
             btn.setToolTip(f"{preset_url} · {preset_model}")
             btn.clicked.connect(
                 lambda _checked=False, name=label_text, u=preset_url, m=preset_model, k=placeholder_key: (
                     self._apply_ai_preset(name, u, m, k)
                 )
             )
-            preset_row.addWidget(btn)
-        preset_row.addStretch(1)
-        preset_layout.addLayout(preset_row)
+            preset_grid.addWidget(btn, idx // 3, idx % 3)
+        preset_layout.addLayout(preset_grid)
         preset_note = QLabel("点击上方预设仅填入表单，确认 API Key 后点「保存设置」生效。")
         preset_note.setProperty("role", "muted")
         preset_layout.addWidget(preset_note)
@@ -2265,7 +2262,7 @@ class MainWindow(QMainWindow):
         term = view_item.term
         self.term_name_label.setText(term.term)
         self.term_domain_label.setText(term.domain or "通用")
-        self.term_chinese_label.setText(term.chinese_name or "无")
+        self.term_chinese_label.setText(f"中文名：{term.chinese_name or '无'}")
         self.term_explanation_label.setPlainText(term.beginner_explanation or "无")
         self.term_example_label.setPlainText("；".join(term.examples) if term.examples else "无")
         self.term_count_label.setText(

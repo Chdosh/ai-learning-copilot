@@ -35,7 +35,13 @@ from app.services.history_store import HistoryStore
 from app.services.settings import SettingsService
 from app.ui.message_render import build_doc_stylesheet, build_result_html, render_lines
 from app.ui import theme as _theme
-from app.ui.theme import ArrowSendButton, ChevronComboBox, section_title
+from app.ui.theme import (
+    ArrowSendButton,
+    ChevronComboBox,
+    apply_smooth_font,
+    create_card,
+    section_title,
+)
 from app.ui.workers import FollowupWorker
 
 
@@ -158,13 +164,10 @@ class _SessionDelegate(QStyledItemDelegate):
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         title, _, meta = text.partition("\n")
         created, _, category = meta.partition(" · ")
-        title_font = QFont(option.font)
+        title_font = apply_smooth_font(QFont(option.font), max(13, option.font.pixelSize()))
         title_font.setBold(selected)
-        title_font.setPixelSize(max(12, option.font.pixelSize() + 1))
-        category_font = QFont(option.font)
-        category_font.setPixelSize(max(10, title_font.pixelSize() - 2))
-        meta_font = QFont(option.font)
-        meta_font.setPixelSize(max(10, title_font.pixelSize() - 2))
+        category_font = apply_smooth_font(QFont(option.font), max(11, title_font.pixelSize() - 2))
+        meta_font = apply_smooth_font(QFont(option.font), max(11, title_font.pixelSize() - 2))
 
         title_rect = rect.adjusted(12, 5, -8, -rect.height() // 2)
         meta_rect = rect.adjusted(12, rect.height() // 2, -8, -5)
@@ -245,7 +248,7 @@ class OverviewPage(QWidget):
     def _build_session_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("sessionPanel")
-        panel.setFixedWidth(226)
+        panel.setFixedWidth(238)
         v = QVBoxLayout(panel)
         v.setContentsMargins(14, 14, 12, 14)
         v.setSpacing(10)
@@ -264,6 +267,7 @@ class OverviewPage(QWidget):
 
         self.session_search = QLineEdit()
         self.session_search.setObjectName("sessionSearch")
+        self.session_search.setFixedHeight(34)
         self.session_search.setPlaceholderText("搜索标题或内容")
         self.session_search.setClearButtonEnabled(True)
         self.session_search.textChanged.connect(self.refresh_sessions)
@@ -281,23 +285,25 @@ class OverviewPage(QWidget):
             label.setProperty("role", "muted")
             column_layout.addWidget(label)
             widget.setFixedWidth(width)
-            widget.setMinimumHeight(30)
+            widget.setFixedHeight(30)
             column_layout.addWidget(widget)
             filter_row.addWidget(column, 0)
 
         self.time_filter_combo = ChevronComboBox()
         self.time_filter_combo.setObjectName("compactCombo")
+        self.time_filter_combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.time_filter_combo.addItems(["全部", "今天", "本周"])
         self.time_filter_combo.setToolTip("时间范围")
         self.time_filter_combo.currentIndexChanged.connect(self._on_time_filter_changed)
-        add_filter_column("时间范围", self.time_filter_combo, 68)
+        add_filter_column("时间范围", self.time_filter_combo, 74)
 
         self.domain_filter_combo = ChevronComboBox()
         self.domain_filter_combo.setObjectName("compactCombo")
+        self.domain_filter_combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.domain_filter_combo.setMaxVisibleItems(8)
         self.domain_filter_combo.setToolTip("按内容领域筛选学习记录")
         self.domain_filter_combo.currentIndexChanged.connect(self._on_domain_filter_selected)
-        add_filter_column("内容领域", self.domain_filter_combo, 68)
+        add_filter_column("内容领域", self.domain_filter_combo, 74)
 
         self.followup_filter_toggle = QPushButton("追问")
         self.followup_filter_toggle.setObjectName("followupFilter")
@@ -306,7 +312,7 @@ class OverviewPage(QWidget):
         self.followup_filter_toggle.setToolTip("只显示有过追问的学习记录")
         self.followup_filter_toggle.setFixedHeight(30)
         self.followup_filter_toggle.toggled.connect(self._on_followup_filter_toggled)
-        add_filter_column("状态", self.followup_filter_toggle, 52)
+        add_filter_column("状态", self.followup_filter_toggle, 54)
         v.addLayout(filter_row)
 
         self.session_list = QListWidget()
@@ -322,8 +328,15 @@ class OverviewPage(QWidget):
     def _build_center_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("readingPanel")
-        v = QVBoxLayout(panel)
-        v.setContentsMargins(20, 16, 20, 16)
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(18, 16, 20, 14)
+        outer.setSpacing(0)
+
+        card = create_card("readingCard")
+        outer.addWidget(card, 1)
+
+        v = QVBoxLayout(card)
+        v.setContentsMargins(22, 18, 22, 16)
         v.setSpacing(10)
 
         record_header = QWidget()
