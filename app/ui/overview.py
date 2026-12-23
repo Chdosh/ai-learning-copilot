@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -40,12 +40,12 @@ from app.ui.theme import (
     BORDER,
     BORDER_LIGHT,
     CARD,
+    CARD_BORDER,
     ChevronComboBox,
     DANGER,
     DANGER_BORDER,
     DANGER_SOFT,
     DISABLED,
-    FONT_BODY,
     FONT_MICRO,
     FONT_TITLE,
     MUTED,
@@ -54,9 +54,12 @@ from app.ui.theme import (
     PRIMARY_SOFT,
     RADIUS_LG,
     RADIUS_MD,
-    RADIUS_SM,
+    SURFACE_HOVER,
+    SURFACE_MUTED,
     TEXT,
     TEXT_SECONDARY,
+    section_title,
+    thin_browser_qss,
 )
 from app.ui.workers import FollowupWorker
 
@@ -151,17 +154,6 @@ def _render_overview_source_block(text: str) -> str:
     return f'<table width="100%" class="source-block"><tr><td>{escaped}</td></tr></table>'
 
 
-def _section_label(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setStyleSheet(
-        f"color: {TEXT_SECONDARY}; font-size: {FONT_BODY}; "
-        f"border-left: 3px solid {PRIMARY}; padding-left: 8px;"
-    )
-    label.setFixedHeight(22)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return label
-
-
 class _SessionDelegate(QStyledItemDelegate):
     """Draw the record title and metadata as two deliberate visual levels."""
 
@@ -173,13 +165,18 @@ class _SessionDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected or hovered:
-            fill = PRIMARY_SOFT if selected else CARD
-            painter.setPen(Qt.PenStyle.NoPen)
+            fill = CARD if selected else SURFACE_HOVER
+            painter.setPen(QPen(QColor(CARD_BORDER), 1) if selected else Qt.PenStyle.NoPen)
             painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(rect, 8, 8)
+            painter.drawRoundedRect(rect, 11, 11)
         if selected:
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(PRIMARY))
-            painter.drawRoundedRect(QRect(rect.left(), rect.top(), 3, rect.height()), 1, 1)
+            painter.drawRoundedRect(
+                QRect(rect.left() + 2, rect.top() + 10, 3, max(10, rect.height() - 20)),
+                1,
+                1,
+            )
 
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         title, _, meta = text.partition("\n")
@@ -271,7 +268,7 @@ class OverviewPage(QWidget):
     def _build_session_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("sessionPanel")
-        panel.setFixedWidth(216)
+        panel.setFixedWidth(226)
         panel.setStyleSheet(
             f"QWidget#sessionPanel {{ background: {BG}; border-right: 1px solid {BORDER_LIGHT}; }}"
         )
@@ -297,8 +294,9 @@ class OverviewPage(QWidget):
         self.session_search.setPlaceholderText("搜索标题或内容")
         self.session_search.setClearButtonEnabled(True)
         self.session_search.setStyleSheet(
-            f"padding: 7px 10px; border: 1px solid {BORDER}; border-radius: {RADIUS_MD};"
-            f"background: {CARD};"
+            f"QLineEdit {{ padding: 7px 11px; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_MD}; "
+            f"background: {CARD}; color: {TEXT}; }}"
+            f"QLineEdit:focus {{ border-color: {PRIMARY}; }}"
         )
         self.session_search.textChanged.connect(self.refresh_sessions)
         v.addWidget(self.session_search)
@@ -319,17 +317,24 @@ class OverviewPage(QWidget):
             column_layout.addWidget(widget)
             filter_row.addWidget(column, 0)
 
+        compact_combo_qss = (
+            f"QComboBox {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
+            f"border-radius: {RADIUS_MD}; padding: 4px 16px 4px 7px; color: {TEXT_SECONDARY}; }}"
+            f"QComboBox:hover {{ border-color: {PRIMARY}; }}"
+        )
         self.time_filter_combo = ChevronComboBox()
+        self.time_filter_combo.setStyleSheet(compact_combo_qss)
         self.time_filter_combo.addItems(["全部", "今天", "本周"])
         self.time_filter_combo.setToolTip("时间范围")
         self.time_filter_combo.currentIndexChanged.connect(self._on_time_filter_changed)
-        add_filter_column("时间范围", self.time_filter_combo, 64)
+        add_filter_column("时间范围", self.time_filter_combo, 68)
 
         self.domain_filter_combo = ChevronComboBox()
+        self.domain_filter_combo.setStyleSheet(compact_combo_qss)
         self.domain_filter_combo.setMaxVisibleItems(8)
         self.domain_filter_combo.setToolTip("按内容领域筛选学习记录")
         self.domain_filter_combo.currentIndexChanged.connect(self._on_domain_filter_selected)
-        add_filter_column("内容领域", self.domain_filter_combo, 64)
+        add_filter_column("内容领域", self.domain_filter_combo, 68)
 
         self.followup_filter_toggle = QPushButton("追问")
         self.followup_filter_toggle.setObjectName("followupFilter")
@@ -340,17 +345,18 @@ class OverviewPage(QWidget):
         self.followup_filter_toggle.setStyleSheet(
             f"""
             QPushButton#followupFilter {{
-                background: {CARD};
-                border: 1px solid {BORDER};
-                border-radius: {RADIUS_SM};
-                padding: 4px 7px;
+                background: {SURFACE_MUTED};
+                border: none;
+                border-radius: {RADIUS_MD};
+                padding: 4px 8px;
                 color: {TEXT_SECONDARY};
+                font-weight: 500;
             }}
-            QPushButton#followupFilter:hover {{ border-color: {PRIMARY}; color: {PRIMARY}; }}
+            QPushButton#followupFilter:hover {{ background: {SURFACE_HOVER}; color: {PRIMARY}; }}
             QPushButton#followupFilter:checked {{
-                background: {PRIMARY_SOFT};
-                border-color: {PRIMARY};
-                color: {PRIMARY_DARK};
+                background: {PRIMARY};
+                color: #ffffff;
+                font-weight: 600;
             }}
             """
         )
@@ -446,7 +452,7 @@ class OverviewPage(QWidget):
         screenshot_layout = QVBoxLayout(self.screenshot_column)
         screenshot_layout.setContentsMargins(0, 0, 0, 0)
         screenshot_layout.setSpacing(10)
-        screenshot_layout.addWidget(_section_label("截图"))
+        screenshot_layout.addWidget(section_title("截图"))
 
         self.center_image = _ClickableLabel("")
         self.center_image.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
@@ -463,7 +469,7 @@ class OverviewPage(QWidget):
         source_layout = QVBoxLayout(self.source_column)
         source_layout.setContentsMargins(0, 0, 0, 0)
         source_layout.setSpacing(2)
-        source_layout.addWidget(_section_label("原文"))
+        source_layout.addWidget(section_title("原文"))
 
         self.source_browser = QTextBrowser()
         self.source_browser.setObjectName("sourceBrowser")
@@ -474,29 +480,7 @@ class OverviewPage(QWidget):
         source_font = self.source_browser.font()
         source_font.setPixelSize(14)
         self.source_browser.setFont(source_font)
-        self.source_browser.setStyleSheet(
-            f"""
-            QTextBrowser#sourceBrowser {{
-                background: transparent;
-                border: none;
-            }}
-            QTextBrowser#sourceBrowser QScrollBar:vertical {{
-                width: 6px;
-                background: {PRIMARY_SOFT};
-                margin: 0;
-            }}
-            QTextBrowser#sourceBrowser QScrollBar::handle:vertical {{
-                background: #afc3f4;
-                border-radius: 3px;
-                min-height: 24px;
-            }}
-            QTextBrowser#sourceBrowser QScrollBar::add-line:vertical,
-            QTextBrowser#sourceBrowser QScrollBar::sub-line:vertical {{
-                height: 0;
-                border: none;
-            }}
-            """
-        )
+        self.source_browser.setStyleSheet(thin_browser_qss("sourceBrowser"))
         self.source_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.source_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.source_browser.setMinimumHeight(120)
@@ -508,7 +492,7 @@ class OverviewPage(QWidget):
         self.source_column.setVisible(False)
         v.addWidget(content_row)
 
-        self.explanation_label = _section_label("解释")
+        self.explanation_label = section_title("解释")
         v.addWidget(self.explanation_label)
 
         self.message_browser = QTextBrowser()
@@ -520,29 +504,7 @@ class OverviewPage(QWidget):
         base_font = self.message_browser.font()
         base_font.setPixelSize(14)
         self.message_browser.setFont(base_font)
-        self.message_browser.setStyleSheet(
-            f"""
-            QTextBrowser#readingBrowser {{
-                background: transparent;
-                border: none;
-            }}
-            QTextBrowser#readingBrowser QScrollBar:vertical {{
-                width: 6px;
-                background: {PRIMARY_SOFT};
-                margin: 0;
-            }}
-            QTextBrowser#readingBrowser QScrollBar::handle:vertical {{
-                background: #afc3f4;
-                border-radius: 3px;
-                min-height: 24px;
-            }}
-            QTextBrowser#readingBrowser QScrollBar::add-line:vertical,
-            QTextBrowser#readingBrowser QScrollBar::sub-line:vertical {{
-                height: 0;
-                border: none;
-            }}
-            """
-        )
+        self.message_browser.setStyleSheet(thin_browser_qss("readingBrowser"))
         self.message_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.message_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.message_browser.setMinimumHeight(160)
@@ -556,7 +518,7 @@ class OverviewPage(QWidget):
         terms_layout = QVBoxLayout(terms_section)
         terms_layout.setContentsMargins(0, 8, 0, 0)
         terms_layout.setSpacing(4)
-        terms_layout.addWidget(_section_label("关键词"))
+        terms_layout.addWidget(section_title("关键词"))
         self.context_terms = QLabel("")
         self.context_terms.setObjectName("contextTerms")
         self.context_terms.setWordWrap(True)
@@ -577,7 +539,7 @@ class OverviewPage(QWidget):
         composer = QFrame()
         composer.setObjectName("followupComposer")
         composer.setStyleSheet(
-            f"QFrame#followupComposer {{ background: {CARD}; border: 1px solid {BORDER}; "
+            f"QFrame#followupComposer {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
             f"border-radius: {RADIUS_LG}; }}"
         )
         input_row = QHBoxLayout(composer)

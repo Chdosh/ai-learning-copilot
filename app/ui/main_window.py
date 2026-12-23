@@ -10,7 +10,6 @@ from PySide6.QtGui import QAction, QCloseEvent, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -69,13 +68,18 @@ from app.services.update import DownloadedUpdate, UpdateError, UpdateInfo, launc
 from app.ui.learning_page import LearningPage
 from app.ui.overview import OverviewPage
 from app.ui.result_window import ResultWindow
-from app.ui.statistics_widgets import ActivityHeatmap, CategoryDonut, learning_streak
+from app.ui.statistics_widgets import (
+    ActivityHeatmap,
+    ActivitySparkline,
+    CategoryDonut,
+    learning_streak,
+)
 from app.ui.theme import (
     APP_STYLE,
     BG,
-    BORDER,
     BORDER_LIGHT,
     CARD,
+    CARD_BORDER,
     ChevronComboBox,
     DANGER,
     DISABLED,
@@ -84,20 +88,26 @@ from app.ui.theme import (
     FONT_MICRO,
     FONT_TITLE,
     MUTED,
+    NavButton,
     PRIMARY,
     PRIMARY_DARK,
     PRIMARY_SOFT,
-    RADIUS_LG,
     RADIUS_MD,
-    RADIUS_PILL,
     RADIUS_SM,
+    SIDEBAR_BG,
     SUCCESS,
+    SURFACE_MUTED,
     TEXT,
     TEXT_SECONDARY,
+    ToggleSwitch,
+    UI_FONT_FAMILIES,
     apply_primary_button_style,
-    card_qss,
+    badge_qss,
+    create_card,
     ensure_label_backgrounds_transparent,
     nav_qss,
+    overlay_scrollbar_qss,
+    section_title,
 )
 from app.ui.workbench import WorkbenchPage
 from app.ui.workers import CaptureStreamWorker, FollowupWorker, UpdateCheckWorker, UpdateDownloadWorker
@@ -197,6 +207,8 @@ class MainWindow(QMainWindow):
         self.result_window.set_capture_icon(self._app_icon())
         self.result_window.size_changed.connect(self._save_bar_size)
         self.result_window.size_reset.connect(self._clear_bar_size)
+        self.result_window.toggle_term_favorite.connect(self._on_result_toggle_term_favorite)
+        self.result_window.switch_direction_and_retry.connect(self._on_switch_direction_and_retry)
         if self.settings.bar_w is not None and self.settings.bar_h is not None:
             self.result_window.set_manual_size(self.settings.bar_w, self.settings.bar_h)
 
@@ -612,6 +624,7 @@ class MainWindow(QMainWindow):
             base_url=self.base_url_input.text().strip(),
             model=self.model_input.text().strip(),
             hotkey=self.hotkey_input.text().strip(),
+            clipboard_hotkey=self.clipboard_hotkey_input.text().strip(),
             save_screenshots=self.save_screenshots_checkbox.isChecked(),
             show_float_bar=self.show_float_bar_checkbox.isChecked(),
             context_block=self.settings.context_block,
@@ -645,11 +658,11 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(116)
-        sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {CARD}; }}")
+        sidebar.setFixedWidth(128)
+        sidebar.setStyleSheet(f"QFrame#sidebar {{ background: {SIDEBAR_BG}; border: none; }}")
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(8, 12, 8, 12)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setContentsMargins(10, 14, 10, 12)
+        sidebar_layout.setSpacing(6)
 
         self.nav_buttons: list[QPushButton] = []
         self.pages = QStackedWidget()
@@ -659,51 +672,67 @@ class MainWindow(QMainWindow):
         )
         self.learning_page.context_changed.connect(self._on_context_changed)
         self.learning_page.capture_selected.connect(self._open_capture)
+        self.learning_page.term_selected.connect(self.open_term)
+        self.learning_page.explain_requested.connect(self.explain_text_input)
         self.workbench_page = WorkbenchPage(self.history_store, self.settings_service)
         self.workbench_page.context_changed.connect(self._on_context_changed)
-        self._add_page(sidebar_layout, "获取", self.overview_page)
-        self._add_page(sidebar_layout, "学习", self.learning_page)
-        self._add_page(sidebar_layout, "术语本", self._build_terms_page())
-        self._add_page(sidebar_layout, "工作台", self.workbench_page)
-        self._add_page(sidebar_layout, "统计", self._build_stats_page())
-        self._add_page(sidebar_layout, "设置", self._build_settings_page())
+        self._add_page(sidebar_layout, "获取", self.overview_page, icon_name="overview")
+        self._add_page(sidebar_layout, "学习", self.learning_page, icon_name="learning")
+        self._add_page(sidebar_layout, "术语本", self._build_terms_page(), icon_name="terms")
+        self._add_page(sidebar_layout, "工作台", self.workbench_page, icon_name="workbench")
+        self._add_page(sidebar_layout, "统计", self._build_stats_page(), icon_name="stats")
+        self._add_page(sidebar_layout, "设置", self._build_settings_page(), icon_name="settings")
+        sidebar_layout.addSpacing(6)
         self.capture_sidebar_button = _primary_button("按下截图")
-        self.capture_sidebar_button.setFixedHeight(32)
+        self.capture_sidebar_button.setFixedHeight(36)
         self.capture_sidebar_button.setToolTip("开始截图并识别")
         self.capture_sidebar_button.clicked.connect(self.start_capture)
         sidebar_layout.addWidget(self.capture_sidebar_button)
 
+        self.clipboard_sidebar_button = _ghost_button("解释剪贴板")
+        self.clipboard_sidebar_button.setFixedHeight(30)
+        self.clipboard_sidebar_button.setToolTip("直接解释剪贴板中的文本，绕过 OCR（快捷键可配置）")
+        self.clipboard_sidebar_button.setStyleSheet(
+            f"QPushButton {{ background: {CARD}; border: 1px solid {CARD_BORDER}; "
+            f"border-radius: {RADIUS_MD}; padding: 4px 8px; color: {TEXT_SECONDARY}; "
+            f"font-size: {FONT_MICRO}; font-weight: 500; }}"
+            f"QPushButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; border-color: transparent; }}"
+        )
+        self.clipboard_sidebar_button.clicked.connect(self.explain_clipboard)
+        sidebar_layout.addWidget(self.clipboard_sidebar_button)
+
         font_row = QHBoxLayout()
-        font_row.setContentsMargins(4, 0, 4, 0)
-        font_row.setSpacing(8)
+        font_row.setContentsMargins(2, 2, 2, 0)
+        font_row.setSpacing(6)
         smaller_font = _mini_button("A-")
         larger_font = _mini_button("A+")
-        smaller_font.setFixedSize(30, 30)
-        larger_font.setFixedSize(30, 30)
+        smaller_font.setFixedHeight(28)
+        larger_font.setFixedHeight(28)
         smaller_font.clicked.connect(lambda: self.adjust_text_size(-1))
         larger_font.clicked.connect(lambda: self.adjust_text_size(1))
-        font_row.addWidget(smaller_font)
-        font_row.addWidget(larger_font)
+        font_row.addWidget(smaller_font, 1)
+        font_row.addWidget(larger_font, 1)
         sidebar_layout.addLayout(font_row)
         sidebar_layout.addStretch()
 
         stats_card = QFrame()
         stats_card.setObjectName("sidebarCard")
+        stats_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         stats_card.setStyleSheet(
             f"""
             QFrame#sidebarCard {{
-                background: transparent;
-                border: none;
-                border-radius: 0;
+                background: {CARD};
+                border: 1px solid {CARD_BORDER};
+                border-radius: {RADIUS_MD};
             }}
             """
         )
         stats_grid = QGridLayout(stats_card)
-        stats_grid.setContentsMargins(0, 4, 0, 0)
-        stats_grid.setHorizontalSpacing(10)
-        stats_grid.setVerticalSpacing(1)
+        stats_grid.setContentsMargins(10, 8, 10, 8)
+        stats_grid.setHorizontalSpacing(8)
+        stats_grid.setVerticalSpacing(2)
         stats_title = QLabel("概览")
-        stats_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: {FONT_BODY};")
+        stats_title.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO}; font-weight: 600;")
         stats_grid.addWidget(stats_title, 0, 0, 1, 2)
         self.sidebar_stat_labels: dict[str, QLabel] = {}
         stat_items = [
@@ -718,10 +747,10 @@ class MainWindow(QMainWindow):
             column = index % 2
             value_label = QLabel("0")
             value_label.setStyleSheet(
-                f"color: {TEXT}; font-size: {FONT_BODY};"
+                f"color: {TEXT}; font-size: {FONT_BODY}; font-weight: 700;"
             )
             caption = QLabel(label_text)
-            caption.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+            caption.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
             stats_grid.addWidget(value_label, row, column)
             stats_grid.addWidget(caption, row + 1, column)
             self.sidebar_stat_labels[key] = value_label
@@ -735,7 +764,8 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("就绪")
         self.status_label.setFixedHeight(24)
         self.status_label.setStyleSheet(
-            f"background: {BORDER_LIGHT}; color:{MUTED}; padding:0 16px; font-size: {FONT_MICRO};"
+            f"background: {BG}; color:{MUTED}; padding:0 16px; font-size: {FONT_MICRO}; "
+            f"border-top: 1px solid {BORDER_LIGHT};"
         )
         main_layout.addWidget(self.status_label)
 
@@ -748,7 +778,7 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             font = app.font()
-            font.setFamilies(["Microsoft YaHei", "Segoe UI", "Arial"])
+            font.setFamilies(UI_FONT_FAMILIES)
             font.setPixelSize(self.ui_font_size)
             app.setFont(font)
         padding = max(3, self.ui_font_size - 7)
@@ -805,9 +835,16 @@ class MainWindow(QMainWindow):
         self.settings.result_font_size = size
         self.settings_service.save(self.settings)
 
-    def _add_page(self, sidebar_layout: QVBoxLayout, title: str, page: QWidget) -> None:
+    def _add_page(
+        self,
+        sidebar_layout: QVBoxLayout,
+        title: str,
+        page: QWidget,
+        *,
+        icon_name: str = "",
+    ) -> None:
         index = self.pages.addWidget(page)
-        button = _nav_button(title)
+        button = NavButton(title, icon_name=icon_name)
         button.clicked.connect(lambda checked=False, i=index: self._switch_page(i))
         self.nav_buttons.append(button)
         sidebar_layout.addWidget(button)
@@ -836,24 +873,13 @@ class MainWindow(QMainWindow):
         content = QHBoxLayout()
         content.setSpacing(16)
 
-        table_card = _card()
-        table_card.setObjectName("termsTableCard")
-        table_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        table_card.setStyleSheet(
-            f"""
-            QFrame#termsTableCard {{
-                background: {CARD};
-                border: 1px solid {BORDER};
-                border-radius: {RADIUS_LG};
-            }}
-            """
-        )
+        table_card = create_card("termsTableCard")
         table_layout = QVBoxLayout(table_card)
-        table_layout.setContentsMargins(12, 8, 12, 10)
-        table_layout.setSpacing(4)
+        table_layout.setContentsMargins(16, 12, 16, 12)
+        table_layout.setSpacing(8)
         table_header_row = QHBoxLayout()
         table_header_row.setSpacing(8)
-        table_header_row.addWidget(_field_title("术语列表"))
+        table_header_row.addWidget(section_title("术语列表"))
         table_header_row.addStretch(1)
         table_layout.addLayout(table_header_row)
 
@@ -867,8 +893,9 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self.terms_search.setStyleSheet(
-            f"padding: 0 10px; border: 1px solid {BORDER}; "
-            f"border-radius: {RADIUS_MD}; background: {CARD};"
+            f"QLineEdit {{ padding: 0 11px; border: 1px solid transparent; "
+            f"border-radius: {RADIUS_MD}; background: {SURFACE_MUTED}; color: {TEXT}; }}"
+            f"QLineEdit:focus {{ background: {CARD}; border-color: {PRIMARY}; }}"
         )
         self.terms_search.returnPressed.connect(self.refresh_terms)
         filter_row.addWidget(self.terms_search, 1)
@@ -959,27 +986,7 @@ class MainWindow(QMainWindow):
         self.terms_overlay_scrollbar = QScrollBar(Qt.Orientation.Vertical, table_card)
         self.terms_overlay_scrollbar.setObjectName("termsOverlayScrollbar")
         self.terms_overlay_scrollbar.setStyleSheet(
-            f"""
-            QScrollBar#termsOverlayScrollbar {{
-                border: none;
-                background: transparent;
-                margin: 0;
-            }}
-            QScrollBar#termsOverlayScrollbar::handle:vertical {{
-                background: transparent;
-                border-radius: 1px;
-                min-height: 24px;
-            }}
-            QScrollBar#termsOverlayScrollbar::handle:vertical[active="true"] {{
-                background: #afc3f4;
-            }}
-            QScrollBar#termsOverlayScrollbar::add-line:vertical,
-            QScrollBar#termsOverlayScrollbar::sub-line:vertical {{
-                width: 0;
-                height: 0;
-                border: none;
-            }}
-            """
+            overlay_scrollbar_qss("termsOverlayScrollbar")
         )
         self.terms_overlay_scrollbar.setProperty("active", False)
         self.terms_overlay_scrollbar.style().unpolish(self.terms_overlay_scrollbar)
@@ -1044,9 +1051,7 @@ class MainWindow(QMainWindow):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
         )
         self.term_domain_label.setStyleSheet(
-            f"QLabel#termDomainBadge {{ color:{PRIMARY_DARK}; background:{PRIMARY_SOFT}; "
-            f"border:1px solid #dbe7ff; border-radius:{RADIUS_PILL}; padding:2px 8px; "
-            f"font-size:{FONT_MICRO}; }}"
+            f"QLabel#termDomainBadge {{ {badge_qss('primary')} }}"
         )
         term_header.addWidget(self.term_name_label, 1, Qt.AlignmentFlag.AlignBottom)
         term_header.addWidget(self.term_domain_label, 0, Qt.AlignmentFlag.AlignBottom)
@@ -1393,48 +1398,125 @@ class MainWindow(QMainWindow):
 
     def _build_stats_page(self) -> QWidget:
         page = _page()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 10, 20, 12)
-        layout.setSpacing(8)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+
+        content = QWidget()
+        content.setStyleSheet(f"background: {BG};")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 14, 20, 18)
+        layout.setSpacing(12)
 
         header = QHBoxLayout()
         header.addWidget(_page_title("统计"))
         header.addStretch(1)
         self.stats_summary_label = QLabel("")
-        self.stats_summary_label.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+        self.stats_summary_label.setStyleSheet(badge_qss("primary"))
         header.addWidget(self.stats_summary_label)
         layout.addLayout(header)
 
+        # FlClash 风格顶部 KPI 卡片行（输入 + 复习 + 建议完成，零新表，直接复用既有事实表）
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(12)
+        self._kpi_value_labels: dict[str, QLabel] = {}
+        self._kpi_sub_labels: dict[str, QLabel] = {}
+        kpi_specs = [
+            ("captures", "累计学习", "neutral"),
+            ("streak", "连续学习", "success"),
+            ("reviews", "累计复习", "primary"),
+            ("tips", "建议完成", "neutral"),
+        ]
+        for key, title_text, tone in kpi_specs:
+            card = _card()
+            card_l = QVBoxLayout(card)
+            card_l.setContentsMargins(14, 12, 14, 12)
+            card_l.setSpacing(4)
+            title_lbl = QLabel(title_text)
+            title_lbl.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO}; font-weight: 500;")
+            val_lbl = QLabel("0")
+            val_lbl.setStyleSheet(f"color: {TEXT}; font-size: 22px; font-weight: 700;")
+            sub_lbl = QLabel("—")
+            sub_lbl.setStyleSheet(badge_qss(tone))
+            card_l.addWidget(title_lbl)
+            card_l.addWidget(val_lbl)
+            card_l.addWidget(sub_lbl, 0, Qt.AlignmentFlag.AlignLeft)
+            kpi_row.addWidget(card, 1)
+            self._kpi_value_labels[key] = val_lbl
+            self._kpi_sub_labels[key] = sub_lbl
+        layout.addLayout(kpi_row)
+
+        trend_card = _card()
+        trend_layout = QVBoxLayout(trend_card)
+        trend_layout.setContentsMargins(16, 12, 16, 12)
+        trend_layout.setSpacing(6)
+        trend_header = QHBoxLayout()
+        trend_header.addWidget(_field_title("学习节奏（近 14 天）"))
+        trend_header.addStretch(1)
+        self.trend_peak_label = QLabel("")
+        self.trend_peak_label.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
+        trend_header.addWidget(self.trend_peak_label)
+        trend_layout.addLayout(trend_header)
+        self.activity_sparkline = ActivitySparkline(days=14)
+        trend_layout.addWidget(self.activity_sparkline)
+        layout.addWidget(trend_card)
+
         heat_card = _card()
-        heat_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         heat_layout = QVBoxLayout(heat_card)
-        heat_layout.setContentsMargins(12, 8, 12, 10)
-        heat_layout.setSpacing(4)
+        heat_layout.setContentsMargins(16, 12, 16, 12)
+        heat_layout.setSpacing(6)
         heat_layout.addWidget(_field_title("活跃度（近 90 天）"))
         self.activity_heatmap = ActivityHeatmap()
         heat_layout.addWidget(self.activity_heatmap, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(heat_card)
 
         donut_card = _card()
-        donut_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         donut_layout = QVBoxLayout(donut_card)
-        donut_layout.setContentsMargins(12, 8, 12, 10)
-        donut_layout.setSpacing(4)
+        donut_layout.setContentsMargins(16, 12, 16, 12)
+        donut_layout.setSpacing(6)
         donut_layout.addWidget(_field_title("分类构成"))
         self.category_donut = CategoryDonut()
         donut_layout.addWidget(self.category_donut)
         layout.addWidget(donut_card)
 
         layout.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
         return page
 
     def refresh_stats(self) -> None:
         stats = self.history_store.get_statistics()
         daily = stats.get("daily_activity", {})
+        self.activity_sparkline.set_data(daily)
         self.activity_heatmap.set_data(daily)
         self.category_donut.set_data(stats.get("category_distribution", {}))
         streak = learning_streak(daily)
-        parts = [f"累计 {stats.get('total_captures', 0)} 条记录"]
+
+        total_captures = int(stats.get("total_captures", 0))
+        today_captures = int(stats.get("today_captures", 0))
+        total_reviews = int(stats.get("total_reviews", 0))
+        retention = stats.get("review_retention_rate")
+        done_tips = int(stats.get("done_tips", 0))
+        pending_tips = int(stats.get("pending_tips", 0))
+        peak_day = max(daily.values(), default=0)
+
+        self._kpi_value_labels["captures"].setText(str(total_captures))
+        self._kpi_sub_labels["captures"].setText(f"今日 +{today_captures}")
+        self._kpi_value_labels["streak"].setText(f"{streak} 天")
+        self._kpi_sub_labels["streak"].setText("保持节奏" if streak > 0 else "今天开始")
+        self._kpi_value_labels["reviews"].setText(str(total_reviews))
+        self._kpi_sub_labels["reviews"].setText(
+            f"留存率 {retention}%" if retention is not None else "待首次复习"
+        )
+        self._kpi_value_labels["tips"].setText(str(done_tips))
+        self._kpi_sub_labels["tips"].setText(f"待处理 {pending_tips}")
+        self.trend_peak_label.setText(f"单日峰值 {peak_day} 条" if peak_day > 0 else "")
+
+        parts = [f"累计 {total_captures} 条记录"]
         if streak > 0:
             parts.append(f"连续学习 {streak} 天")
         self.stats_summary_label.setText(" · ".join(parts))
@@ -1512,24 +1594,38 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(ai_card)
 
-        hint_title = QLabel("常用配置参考")
-        hint_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
-        layout.addWidget(hint_title)
-        hints = [
-            "DeepSeek: Base URL=https://api.deepseek.com/v1, model=deepseek-v4-flash",
-            "DeepSeek: model=deepseek-v4-pro（更强推理）",
-            "Kimi: Base URL=https://api.moonshot.cn/v1, model=kimi-k3",
-            "OpenAI: Base URL=https://api.openai.com/v1, model=gpt-4.1-mini",
-            "本地 Ollama: Base URL=http://localhost:11434/v1, model=qwen3（API Key 任意填）",
-            "本地 LM Studio: Base URL=http://localhost:1234/v1, model=已加载的模型名",
+        preset_card = _card()
+        preset_layout = QVBoxLayout(preset_card)
+        preset_layout.setContentsMargins(16, 14, 16, 14)
+        preset_layout.setSpacing(8)
+        preset_layout.addWidget(_card_title("一键填充常用服务商"))
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        ai_presets = [
+            ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-v4-flash", ""),
+            ("DeepSeek Pro", "https://api.deepseek.com/v1", "deepseek-v4-pro", ""),
+            ("Kimi", "https://api.moonshot.cn/v1", "kimi-k3", ""),
+            ("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini", ""),
+            ("Ollama", "http://localhost:11434/v1", "qwen3", "ollama"),
+            ("LM Studio", "http://localhost:1234/v1", "local-model", "lm-studio"),
         ]
-        for hint in hints:
-            lbl = QLabel(f"• {hint}")
-            lbl.setStyleSheet(f"color:{MUTED};")
-            lbl.setWordWrap(True)
-            layout.addWidget(lbl)
+        for label_text, preset_url, preset_model, placeholder_key in ai_presets:
+            btn = _ghost_button(label_text)
+            btn.setToolTip(f"{preset_url} · {preset_model}")
+            btn.clicked.connect(
+                lambda _checked=False, name=label_text, u=preset_url, m=preset_model, k=placeholder_key: (
+                    self._apply_ai_preset(name, u, m, k)
+                )
+            )
+            preset_row.addWidget(btn)
+        preset_row.addStretch(1)
+        preset_layout.addLayout(preset_row)
+        preset_note = QLabel("点击上方预设仅填入表单，确认 API Key 后点「保存设置」生效。")
+        preset_note.setStyleSheet(f"color:{MUTED}; font-size:{FONT_MICRO};")
+        preset_layout.addWidget(preset_note)
+        layout.addWidget(preset_card)
 
-        layout.addSpacing(8)
+        layout.addSpacing(4)
         local_title = QLabel("接入本地模型（Ollama 示例）")
         local_title.setStyleSheet(f"color:{TEXT_SECONDARY};")
         layout.addWidget(local_title)
@@ -1616,16 +1712,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(_page_title("快捷键"))
 
         self.hotkey_input = QLineEdit(self.settings.hotkey)
+        self.clipboard_hotkey_input = QLineEdit(self.settings.clipboard_hotkey)
         hotkey_card = _settings_card(
             "全局快捷键",
             [
                 ("截图翻译", self.hotkey_input),
+                ("剪贴板文本解释", self.clipboard_hotkey_input),
             ],
-            "例如：<ctrl>+<alt>+t（pynput 格式，特殊键用尖括号）。修改后自动生效。",
+            "例如：<ctrl>+<alt>+t / <ctrl>+<alt>+v（pynput 格式，特殊键用尖括号）。留空可禁用剪贴板快捷键。",
         )
         layout.addWidget(hotkey_card)
 
-        self.show_float_bar_checkbox = QCheckBox("")
+        self.show_float_bar_checkbox = ToggleSwitch("")
         self.show_float_bar_checkbox.setChecked(self.settings.show_float_bar)
         float_bar_card = _settings_card(
             "浮动截图条",
@@ -1655,7 +1753,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(_page_title("保存与导出"))
 
-        self.save_screenshots_checkbox = QCheckBox("")
+        self.save_screenshots_checkbox = ToggleSwitch("")
         self.save_screenshots_checkbox.setChecked(self.settings.save_screenshots)
         save_card = _settings_card(
             "存储选项",
@@ -1935,12 +2033,15 @@ class MainWindow(QMainWindow):
         self.tray = QSystemTrayIcon(self._app_icon(), self)
         menu = QMenu()
         capture_action = QAction("截图翻译", self)
+        clipboard_action = QAction("解释剪贴板文本", self)
         show_action = QAction("显示主窗口", self)
         quit_action = QAction("退出", self)
         capture_action.triggered.connect(self.start_capture)
+        clipboard_action.triggered.connect(self.explain_clipboard)
         show_action.triggered.connect(self.show_normal)
         quit_action.triggered.connect(self.quit_app)
         menu.addAction(capture_action)
+        menu.addAction(clipboard_action)
         menu.addAction(show_action)
         menu.addSeparator()
         menu.addAction(quit_action)
@@ -1960,8 +2061,12 @@ class MainWindow(QMainWindow):
     def _start_hotkey(self) -> None:
         if self.hotkey_manager is not None:
             self.hotkey_manager.stop()
-        self.hotkey_manager = HotkeyManager(self.settings.hotkey)
+        self.hotkey_manager = HotkeyManager(
+            self.settings.hotkey,
+            clipboard_hotkey=self.settings.clipboard_hotkey,
+        )
         self.hotkey_manager.hotkey_pressed.connect(self.start_capture)
+        self.hotkey_manager.clipboard_hotkey_pressed.connect(self.explain_clipboard)
         self.hotkey_manager.failed.connect(self._on_hotkey_failed)
         if accessibility_granted() is False:
             self._on_hotkey_failed(
@@ -1969,6 +2074,84 @@ class MainWindow(QMainWindow):
             )
             return
         self.hotkey_manager.start()
+
+    def _apply_ai_preset(
+        self,
+        name: str,
+        base_url: str,
+        model: str,
+        placeholder_key: str = "",
+    ) -> None:
+        self.base_url_input.setText(base_url)
+        self.model_input.setText(model)
+        if placeholder_key and not self.api_key_input.text().strip():
+            self.api_key_input.setText(placeholder_key)
+        self.status_label.setText(f"已填入 {name} 推荐配置，点击「保存设置」生效。")
+
+    def explain_clipboard(self) -> None:
+        clipboard = QApplication.clipboard()
+        text = clipboard.text().strip() if clipboard is not None else ""
+        if not text:
+            self.status_label.setText("剪贴板中没有可解释的文字。")
+            return
+        self.explain_text_input(text)
+
+    def explain_text_input(self, source_text: str) -> None:
+        cleaned = (source_text or "").strip()
+        if not cleaned or self._capturing:
+            return
+        self._capturing = True
+        self.result_window.show_loading()
+        self.result_window.set_status("正在获取 AI 回答...")
+        self.status_label.setText("正在解释文本...")
+        self.capture_worker = CaptureStreamWorker(
+            image_path="",
+            settings=self.settings,
+            ocr_service=self.ocr_service,
+            history_store=self.history_store,
+            source_text=cleaned,
+        )
+        self.capture_worker.status.connect(self.result_window.set_status)
+        self.capture_worker.source_ready.connect(self.result_window.set_source_text)
+        self.capture_worker.stream_chunk.connect(self.result_window.append_stream_chunk)
+        self.capture_worker.stream_terms.connect(self.result_window.set_stream_terms)
+        self.capture_worker.completed.connect(self._on_stream_capture_done)
+        self.capture_worker.finished.connect(self.capture_worker.deleteLater)
+        self.capture_worker.start()
+
+    def _on_result_toggle_term_favorite(self, term_id: int, favorite: bool) -> None:
+        updated = self.knowledge_base.set_favorite(term_id, favorite=favorite)
+        self.result_window.update_term_favorite(updated.id, updated.favorite)
+        self.refresh_terms()
+        self.learning_page.refresh()
+        self._refresh_sidebar_stats()
+        self.status_label.setText(
+            f"术语「{updated.term}」{'已收藏并加入复习队列' if updated.favorite else '已取消收藏'}。"
+        )
+
+    def _on_switch_direction_and_retry(
+        self,
+        detected_domain: str,
+        detected_scene: str,
+        capture_id: int,
+    ) -> None:
+        matched = next(
+            (
+                ctx
+                for ctx in self.history_store.list_contexts()
+                if not ctx.builtin and ctx.domain == detected_domain
+            ),
+            None,
+        )
+        if matched is not None:
+            self.settings_service.set_current_context(matched.id)
+        else:
+            self.settings_service.set_quick_context(
+                detected_domain,
+                detected_scene or "通用",
+            )
+        self._apply_current_context()
+        self.retry_explain(capture_id)
 
     def _on_screenshot_captured(self, image_path: str) -> None:
         self.result_window.show_loading()
@@ -2110,6 +2293,37 @@ class MainWindow(QMainWindow):
         self._switch_page(0)
         self.overview_page.select_capture(capture_id)
 
+    def open_term(self, term_id: int) -> None:
+        """从学习页相关知识/延伸推荐直达术语本对应术语。"""
+        self._switch_page(2)
+        if self._select_term_in_table(term_id):
+            return
+        # 若被当前搜索/时间/领域筛选过滤或落在后续分页，重置筛选并用词条定位
+        if hasattr(self, "terms_time_combo"):
+            self.terms_time_combo.setCurrentIndex(0)
+        if hasattr(self, "terms_domain_combo"):
+            self.terms_domain_combo.setCurrentIndex(0)
+        if hasattr(self, "terms_search"):
+            self.terms_search.clear()
+        self._terms_page = 0
+        self.refresh_terms()
+        if self._select_term_in_table(term_id):
+            return
+        term = self.knowledge_base.get_term(term_id)
+        if term is not None and hasattr(self, "terms_search"):
+            self.terms_search.setText(term.term)
+            self._terms_page = 0
+            self.refresh_terms()
+            self._select_term_in_table(term_id)
+
+    def _select_term_in_table(self, term_id: int) -> bool:
+        for row, view_item in enumerate(self._terms_records):
+            if view_item.term.id == term_id:
+                self.terms_table.selectRow(row)
+                self._show_selected_term()
+                return True
+        return False
+
     def _delete_selected_term(self) -> None:
         row = self.terms_table.currentRow()
         if row < 0 or row >= len(self._terms_records):
@@ -2221,7 +2435,7 @@ class MainWindow(QMainWindow):
             from ctypes import wintypes
 
             hwnd = wintypes.HWND(int(self.winId()))
-            caption = ctypes.c_uint(colorref(CARD))
+            caption = ctypes.c_uint(colorref(SIDEBAR_BG))
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption)
             )
@@ -2308,38 +2522,21 @@ def _page() -> QWidget:
 
 
 def _card() -> QFrame:
-    frame = QFrame()
-    frame.setObjectName("card")
-    frame.setStyleSheet(card_qss())
-    return frame
+    return create_card("card")
 
 
 def _card_title(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setStyleSheet(
-        f"color:{TEXT_SECONDARY}; background: transparent; border-left: 3px solid {PRIMARY}; "
-        "padding-left: 8px;"
-    )
-    label.setFixedHeight(22)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return label
+    return section_title(text)
 
 
 def _page_title(text: str) -> QLabel:
     label = QLabel(text)
-    label.setStyleSheet(f"font-size:{FONT_TITLE}; color:{TEXT};")
+    label.setStyleSheet(f"font-size:{FONT_HEADING}; font-weight:700; color:{TEXT};")
     return label
 
 
 def _field_title(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setStyleSheet(
-        f"color:{TEXT_SECONDARY}; background: transparent; border-left: 3px solid {PRIMARY}; "
-        "padding-left: 8px;"
-    )
-    label.setFixedHeight(22)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return label
+    return section_title(text)
 
 
 def _readonly_box(placeholder: str) -> QTextEdit:
@@ -2380,13 +2577,13 @@ def _ghost_button(text: str) -> QPushButton:
 def _page_nav_button(text: str) -> QPushButton:
     button = QPushButton(text)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setFixedSize(26, 26)
+    button.setFixedSize(28, 28)
     button.setStyleSheet(
-        f"QPushButton {{ background:{CARD}; border:1px solid {BORDER}; "
-        f"border-radius:{RADIUS_MD}; padding:0; color:{TEXT_SECONDARY}; "
-        f'font-family:"Segoe UI", Arial, sans-serif; font-size:14px; }}'
-        f"QPushButton:hover {{ border-color:{PRIMARY}; color:{PRIMARY}; }}"
-        f"QPushButton:disabled {{ color:{DISABLED}; border-color:{BORDER_LIGHT}; }}"
+        f"QPushButton {{ background:{SURFACE_MUTED}; border:none; "
+        f"border-radius:{RADIUS_SM}; padding:0; color:{TEXT_SECONDARY}; "
+        f'font-family:"Segoe UI", Arial, sans-serif; font-size:14px; font-weight:600; }}'
+        f"QPushButton:hover {{ background:{PRIMARY_SOFT}; color:{PRIMARY}; }}"
+        f"QPushButton:disabled {{ color:{DISABLED}; background:{SURFACE_MUTED}; }}"
     )
     return button
 
@@ -2406,16 +2603,18 @@ def _mini_button(text: str) -> QPushButton:
         f"""
         QPushButton {{
             background: {CARD};
-            border: 1px solid {BORDER};
-            border-radius: {RADIUS_MD};
+            border: 1px solid {CARD_BORDER};
+            border-radius: {RADIUS_SM};
             padding: 0;
             min-width: 0;
             color: {TEXT_SECONDARY};
             font-family: "Segoe UI", Arial, sans-serif;
             font-size: 12px;
+            font-weight: 600;
         }}
         QPushButton:hover {{
-            border-color: {PRIMARY};
+            background: {PRIMARY_SOFT};
+            border-color: transparent;
             color: {PRIMARY};
         }}
         """

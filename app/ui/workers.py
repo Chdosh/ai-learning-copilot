@@ -317,7 +317,8 @@ class CaptureStreamWorker(QThread):
             self.history_store.add_message(
                 conversation_id, "user", source_text, mode="capture"
             )
-        KnowledgeBase(self.history_store).ingest(
+        kb = KnowledgeBase(self.history_store)
+        ingest_result = kb.ingest(
             KnowledgeIngest(
                 capture_id=capture_id,
                 terms=term_dicts,
@@ -327,6 +328,22 @@ class CaptureStreamWorker(QThread):
                 context_id=active_context_id,
             )
         )
+        persisted_terms: list[dict] = []
+        seen_ids: set[int] = set()
+        for tid in ingest_result.term_ids:
+            if tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            rec = kb.get_term(tid)
+            if rec is not None:
+                persisted_terms.append(
+                    {
+                        "id": rec.id,
+                        "term": rec.term,
+                        "chinese_name": rec.chinese_name,
+                        "favorite": rec.favorite,
+                    }
+                )
         if not failed and conversation_id:
             self.history_store.add_message(
                 conversation_id,
@@ -351,6 +368,7 @@ class CaptureStreamWorker(QThread):
             "translation": result.translation,
             "explanation": result.explanation,
             "terms": term_dicts,
+            "persisted_terms": persisted_terms,
             "tags": result.tags,
             "category": category,
             "learning_tip": result.learning_tip,

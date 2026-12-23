@@ -5,10 +5,9 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -19,31 +18,52 @@ from PySide6.QtWidgets import (
 from app.services.history_store import TermRecord
 from app.services.knowledge_base import KnowledgeBase
 from app.ui.theme import (
-    BORDER,
-    CARD,
+    BG,
     DANGER,
     DANGER_BORDER,
+    DANGER_SOFT,
     MUTED,
     PRIMARY,
-    RADIUS_LG,
+    RADIUS_MD,
     SUCCESS,
+    SUCCESS_BORDER,
+    SUCCESS_SOFT,
+    SURFACE_MUTED,
     TEXT,
     TEXT_SECONDARY,
+    UI_FONT_QSS,
     apply_primary_button_style,
+    badge_qss,
     button_qss,
+    create_card,
+    link_button_qss,
 )
 
 _GRADE_STYLES = {
     "forgot": f"""
-        QPushButton {{ background: #ffffff; border: 1px solid {DANGER_BORDER}; border-radius: 8px;
-                      padding: 8px 14px; color: {DANGER}; }}
-        QPushButton:hover {{ background: #FFF5F5; }}
+        QPushButton {{
+            background: {DANGER_SOFT};
+            border: 1px solid {DANGER_BORDER};
+            border-radius: {RADIUS_MD};
+            padding: 8px 14px;
+            color: {DANGER};
+            font-weight: 600;
+        }}
+        QPushButton:hover {{ background: {DANGER_BORDER}; }}
+        QPushButton:disabled {{ background: {SURFACE_MUTED}; border-color: transparent; color: {MUTED}; }}
     """,
     "fuzzy": button_qss(),
     "remember": f"""
-        QPushButton {{ background: #ffffff; border: 1px solid #BBF7D0; border-radius: 8px;
-                      padding: 8px 14px; color: {SUCCESS}; }}
-        QPushButton:hover {{ background: #F0FDF4; }}
+        QPushButton {{
+            background: {SUCCESS_SOFT};
+            border: 1px solid {SUCCESS_BORDER};
+            border-radius: {RADIUS_MD};
+            padding: 8px 14px;
+            color: {SUCCESS};
+            font-weight: 600;
+        }}
+        QPushButton:hover {{ background: {SUCCESS_BORDER}; }}
+        QPushButton:disabled {{ background: {SURFACE_MUTED}; border-color: transparent; color: {MUTED}; }}
     """,
 }
 
@@ -51,15 +71,21 @@ _GRADE_STYLES = {
 class ReviewDialog(QDialog):
     """One term at a time: front shows the term, reveal shows the answer."""
 
+    source_requested = Signal(int)
+
     def __init__(self, knowledge_base: KnowledgeBase, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.knowledge_base = knowledge_base
         self.setWindowTitle("今日复习")
         self.setMinimumSize(480, 400)
+        self.setStyleSheet(
+            f"QDialog {{ background: {BG}; color: {TEXT}; font-family: {UI_FONT_QSS}; }}"
+        )
         self._queue = knowledge_base.list_due_terms(limit=100)
         self._index = 0
         self._reviewed = 0
         self._current: TermRecord | None = None
+        self._current_source_id: int | None = None
         self._build_ui()
         self._show_current()
 
@@ -73,12 +99,7 @@ class ReviewDialog(QDialog):
         self.progress_label.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
         layout.addWidget(self.progress_label)
 
-        card = QFrame()
-        card.setObjectName("reviewCard")
-        card.setStyleSheet(
-            f"QFrame#reviewCard {{ background: {CARD}; border: 1px solid {BORDER}; "
-            f"border-radius: {RADIUS_LG}; }}"
-        )
+        card = create_card("reviewCard")
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
         card_layout.setSpacing(10)
@@ -91,8 +112,8 @@ class ReviewDialog(QDialog):
 
         self.domain_label = QLabel("")
         self.domain_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.domain_label.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
-        card_layout.addWidget(self.domain_label)
+        self.domain_label.setStyleSheet(badge_qss("neutral"))
+        card_layout.addWidget(self.domain_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.answer_panel = QWidget()
         answer_layout = QVBoxLayout(self.answer_panel)
@@ -110,6 +131,12 @@ class ReviewDialog(QDialog):
         self.example_label.setWordWrap(True)
         self.example_label.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
         answer_layout.addWidget(self.example_label)
+        self.source_button = QPushButton("")
+        self.source_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.source_button.setStyleSheet(link_button_qss())
+        self.source_button.clicked.connect(self._open_source)
+        self.source_button.hide()
+        answer_layout.addWidget(self.source_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.answer_panel.hide()
         card_layout.addWidget(self.answer_panel)
         card_layout.addStretch(1)
@@ -151,9 +178,27 @@ class ReviewDialog(QDialog):
         self.explanation_label.setText(term.beginner_explanation or "无解释")
         examples = "；".join(term.examples) if term.examples else ""
         self.example_label.setText(f"例子：{examples}" if examples else "")
+        sources = self.knowledge_base.list_term_sources(term.id, limit=1)
+        if sources:
+            first_source = sources[0]
+            self._current_source_id = first_source.id
+            snippet = " ".join((first_source.source_text or first_source.translation or "").split())
+            if len(snippet) > 36:
+                snippet = snippet[:35] + "…"
+            self.source_button.setText(f"查看原出处 · {snippet}" if snippet else "查看原出处")
+            self.source_button.show()
+        else:
+            self._current_source_id = None
+            self.source_button.hide()
         self.answer_panel.hide()
         self.reveal_button.setVisible(True)
         self._set_grade_enabled(False)
+
+    def _open_source(self) -> None:
+        if self._current_source_id is None:
+            return
+        self.source_requested.emit(self._current_source_id)
+        self.accept()
 
     def _reveal(self) -> None:
         self.answer_panel.show()

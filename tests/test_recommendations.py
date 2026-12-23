@@ -12,6 +12,7 @@ from app.services.knowledge_base import (
     KnowledgeBase,
     KnowledgeIngest,
     RecommendationQuery,
+    TipQuery,
 )
 from support import (
     ingest_term as _ingest,
@@ -121,6 +122,102 @@ def test_tip_recommendation_from_pending_tips(tmp_path: Path) -> None:
     assert tip_items
     assert "正则化" in tip_items[0].reason
     assert tip_items[0].tip_id is not None
+
+
+def test_same_learning_tip_from_multiple_captures_is_recommended_once(
+    tmp_path: Path,
+) -> None:
+    """模型在不同学习记录里给出同一建议时，推荐区不应重复展示。"""
+    store = _store(tmp_path)
+    kb = KnowledgeBase(store)
+    first = _capture(store, "termA first source", domain="AI概念")
+    second = _capture(store, "termA second source", domain="AI概念")
+    _ingest(store, first, "termA", domain="AI概念")
+
+    results = [
+        kb.ingest(
+            KnowledgeIngest(
+                capture_id=capture_id,
+                terms=[],
+                learning_tip="延伸概念：正则化——防止过拟合",
+                domain="AI概念",
+            )
+        )
+        for capture_id in (first, second)
+    ]
+
+    assert results[0].tip_id == results[1].tip_id
+    assert len(kb.list_tips(TipQuery(status="pending", domain="AI概念"))) == 1
+
+    page = kb.query_recommendations(
+        RecommendationQuery(term_id=_term_id(store, "termA"), limit=10)
+    )
+    matching = [
+        item
+        for item in page.items
+        if item.kind == "tip" and "正则化" in item.reason
+    ]
+    assert len(matching) == 1
+
+
+def test_legacy_duplicate_learning_tips_close_as_one_task(tmp_path: Path) -> None:
+    """旧库已有重复行时，列表折叠且一次忽略会收口整组 pending 项。"""
+    store = _store(tmp_path)
+    kb = KnowledgeBase(store)
+    first = _capture(store, "first source", domain="AI概念")
+    second = _capture(store, "second source", domain="AI概念")
+    content = "延伸概念：正则化——防止过拟合"
+    with store._connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO learning_tips(capture_id, context_id, domain, content, tip_type, status, created_at)
+            VALUES (?, NULL, 'AI概念', ?, 'followup', 'pending', '2026-08-01T10:00:00')
+            """,
+            (first, content),
+        )
+        newest_id = int(
+            conn.execute(
+                """
+                INSERT INTO learning_tips(capture_id, context_id, domain, content, tip_type, status, created_at)
+                VALUES (?, NULL, 'AI概念', ?, 'followup', 'pending', '2026-08-02T10:00:00')
+                """,
+                (second, content),
+            ).lastrowid
+            or 0
+        )
+
+    tips = kb.list_tips(TipQuery(status="pending", domain="AI概念"))
+    assert [tip.id for tip in tips] == [newest_id]
+
+    kb.ignore_recommendation(tip_id=newest_id)
+
+    assert kb.list_tips(TipQuery(status="pending", domain="AI概念")) == []
+    assert len(kb.list_tips(TipQuery(status="ignored", domain="AI概念"))) == 1
+
+
+def test_same_learning_tip_in_different_domains_stays_separate(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    kb = KnowledgeBase(store)
+    first = _capture(store, "AI source", domain="AI概念")
+    second = _capture(store, "biology source", domain="生物")
+
+    ai_tip = kb.ingest(
+        KnowledgeIngest(
+            capture_id=first,
+            learning_tip="回看基础概念",
+            domain="AI概念",
+        )
+    )
+    biology_tip = kb.ingest(
+        KnowledgeIngest(
+            capture_id=second,
+            learning_tip="回看基础概念",
+            domain="生物",
+        )
+    )
+
+    assert ai_tip.tip_id != biology_tip.tip_id
+    assert len(kb.list_tips(TipQuery(status="pending"))) == 2
 
 
 def test_ignored_recommendation_is_persistent(tmp_path: Path) -> None:

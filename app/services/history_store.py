@@ -914,8 +914,12 @@ class HistoryStore:
         domain: str = "",
         context_id: int | None = None,
     ) -> int:
-        """Insert a learning tip unless the same capture already has one with
-        identical content/type/domain — then reuse the existing row id."""
+        """Reuse one pending task for identical content/type/domain.
+
+        ``capture_id`` is deliberately not part of the identity: the model may
+        produce the same actionable suggestion for several learning records,
+        but the learning page should still contain only one pending task.
+        """
         content = (content or "").strip()
         if not content:
             return 0
@@ -923,11 +927,11 @@ class HistoryStore:
             existing = conn.execute(
                 """
                 SELECT id FROM learning_tips
-                WHERE capture_id = ? AND content = ? AND tip_type = ? AND domain = ?
-                ORDER BY id ASC
+                WHERE status = 'pending' AND content = ? AND tip_type = ? AND domain = ?
+                ORDER BY created_at DESC, id DESC
                 LIMIT 1
                 """,
-                (capture_id, content, tip_type or "followup", domain or ""),
+                (content, tip_type or "followup", domain or ""),
             ).fetchone()
             if existing is not None:
                 return int(existing["id"])
@@ -959,8 +963,16 @@ class HistoryStore:
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT * FROM learning_tips
-                {where_sql}
+                WITH ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (
+                        PARTITION BY content, tip_type, domain
+                        ORDER BY created_at DESC, id DESC
+                    ) AS duplicate_rank
+                    FROM learning_tips
+                    {where_sql}
+                )
+                SELECT * FROM ranked
+                WHERE duplicate_rank = 1
                 ORDER BY created_at DESC, id DESC
                 LIMIT ?
                 """,
@@ -975,10 +987,36 @@ class HistoryStore:
             else ""
         )
         with self._connect() as conn:
-            cursor = conn.execute(
-                "UPDATE learning_tips SET status = ?, done_at = ? WHERE id = ?",
-                (status, done_at, tip_id),
-            )
+            tip = conn.execute(
+                "SELECT content, tip_type, domain FROM learning_tips WHERE id = ?",
+                (tip_id,),
+            ).fetchone()
+            if tip is None:
+                return False
+            if status in ("done", "ignored"):
+                cursor = conn.execute(
+                    """
+                    UPDATE learning_tips
+                    SET status = ?, done_at = ?
+                    WHERE id = ? OR (
+                        status = 'pending'
+                        AND content = ? AND tip_type = ? AND domain = ?
+                    )
+                    """,
+                    (
+                        status,
+                        done_at,
+                        tip_id,
+                        tip["content"],
+                        tip["tip_type"],
+                        tip["domain"],
+                    ),
+                )
+            else:
+                cursor = conn.execute(
+                    "UPDATE learning_tips SET status = ?, done_at = ? WHERE id = ?",
+                    (status, done_at, tip_id),
+                )
             return cursor.rowcount > 0
 
     def _get_learning_tip(self, tip_id: int) -> LearningTip | None:
@@ -1615,6 +1653,42 @@ class HistoryStore:
             ).fetchone()
             last_capture_at = str(last_capture[0]) if last_capture else ""
 
+            total_reviews = int(
+                conn.execute("SELECT COUNT(*) FROM review_events").fetchone()[0]
+            )
+            remembered_reviews = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM review_events WHERE grade >= 1"
+                ).fetchone()[0]
+            )
+            done_tips = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM (
+                        SELECT 1 FROM learning_tips
+                        WHERE status = 'done'
+                        GROUP BY content, tip_type, domain
+                    )
+                    """
+                ).fetchone()[0]
+            )
+            pending_tips = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM (
+                        SELECT 1 FROM learning_tips
+                        WHERE status = 'pending'
+                        GROUP BY content, tip_type, domain
+                    )
+                    """
+                ).fetchone()[0]
+            )
+
+        retention_rate = (
+            round(remembered_reviews / total_reviews * 100)
+            if total_reviews > 0
+            else None
+        )
         return {
             "total_captures": total_captures,
             "total_terms": total_terms,
@@ -1628,6 +1702,11 @@ class HistoryStore:
             "daily_activity": daily_activity,
             "avg_explanation_length": round(avg_explanation_length) if avg_explanation_length else 0,
             "last_capture_at": last_capture_at,
+            "total_reviews": total_reviews,
+            "remembered_reviews": remembered_reviews,
+            "review_retention_rate": retention_rate,
+            "done_tips": done_tips,
+            "pending_tips": pending_tips,
         }
 
     def get_settings(self) -> dict[str, str]:

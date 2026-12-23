@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from app.ui.theme import (
@@ -22,8 +22,9 @@ from app.ui.theme import (
     CARD,
     CHART_CATEGORICAL,
     CHART_HEAT_LEVELS,
-    FONT_MICRO,
     MUTED,
+    PRIMARY,
+    PRIMARY_SOFT,
     TEXT,
     TEXT_SECONDARY,
 )
@@ -71,6 +72,22 @@ def learning_streak(daily: dict[str, int]) -> int:
         streak += 1
         day -= timedelta(days=1)
     return streak
+
+
+def recent_daily_series(
+    daily: dict[str, int],
+    days: int = 14,
+    *,
+    today: date | None = None,
+) -> list[tuple[date, int]]:
+    """返回最近 ``days`` 天（含今日，按时间升序）的每日学习记录序列。"""
+    anchor = today or date.today()
+    count = max(2, int(days))
+    start = anchor - timedelta(days=count - 1)
+    return [
+        (start + timedelta(days=offset), max(0, int(daily.get((start + timedelta(days=offset)).isoformat(), 0))))
+        for offset in range(count)
+    ]
 
 
 class _EmptyHintMixin:
@@ -314,3 +331,108 @@ class CategoryDonut(_EmptyHintMixin, QWidget):
             )
             y += row_h
         painter.end()
+
+
+class ActivitySparkline(QWidget):
+    """FlClash 风格柔和蓝渐变平滑趋势面积图（展示近 14 天每日学习节律）。"""
+
+    def __init__(self, days: int = 14, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._days = max(2, int(days))
+        self._series: list[tuple[date, int]] = []
+        self._hover_index: int | None = None
+        self.setMouseTracking(True)
+        self.setFixedHeight(86)
+
+    def set_data(self, daily: dict[str, int]) -> None:
+        self._series = recent_daily_series(daily, days=self._days)
+        self._hover_index = None
+        self.update()
+
+    def _point_coords(self) -> list[QPointF]:
+        if not self._series:
+            return []
+        pad_x, pad_top, pad_bottom = 10.0, 12.0, 12.0
+        w = max(1.0, self.width() - pad_x * 2)
+        h = max(1.0, self.height() - pad_top - pad_bottom)
+        max_val = max((v for _, v in self._series), default=0)
+        step = w / max(1, len(self._series) - 1)
+        points: list[QPointF] = []
+        for idx, (_, val) in enumerate(self._series):
+            x = pad_x + idx * step
+            ratio = (val / max_val) if max_val > 0 else 0.0
+            y = pad_top + h * (1.0 - ratio)
+            points.append(QPointF(x, y))
+        return points
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self._series or all(v == 0 for _, v in self._series):
+            painter.setPen(QColor(MUTED))
+            font = painter.font()
+            font.setPixelSize(12)
+            painter.setFont(font)
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "近 14 天暂无学习记录")
+            painter.end()
+            return
+
+        points = self._point_coords()
+        baseline_y = self.height() - 10.0
+
+        # 平滑三次贝塞尔曲线（Catmull-Rom 近似），呼应 FlClash 流量曲线的柔顺感
+        curve = QPainterPath(points[0])
+        for i in range(len(points) - 1):
+            p0, p1 = points[i], points[i + 1]
+            mid_x = (p0.x() + p1.x()) / 2.0
+            curve.cubicTo(QPointF(mid_x, p0.y()), QPointF(mid_x, p1.y()), p1)
+
+        area = QPainterPath(curve)
+        area.lineTo(QPointF(points[-1].x(), baseline_y))
+        area.lineTo(QPointF(points[0].x(), baseline_y))
+        area.closeSubpath()
+
+        gradient = QLinearGradient(0, 8, 0, baseline_y)
+        top_color = QColor(PRIMARY)
+        top_color.setAlpha(68)
+        bottom_color = QColor(PRIMARY_SOFT)
+        bottom_color.setAlpha(6)
+        gradient.setColorAt(0.0, top_color)
+        gradient.setColorAt(1.0, bottom_color)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(gradient)
+        painter.drawPath(area)
+
+        pen = QPen(QColor(PRIMARY), 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(curve)
+
+        if self._hover_index is not None and 0 <= self._hover_index < len(points):
+            pt = points[self._hover_index]
+            painter.setPen(QPen(QColor(CARD), 2.0))
+            painter.setBrush(QColor(PRIMARY))
+            painter.drawEllipse(pt, 4.5, 4.5)
+        painter.end()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._series:
+            return
+        points = self._point_coords()
+        if not points:
+            return
+        x = event.position().x()
+        nearest = min(range(len(points)), key=lambda i: abs(points[i].x() - x))
+        if nearest != self._hover_index:
+            self._hover_index = nearest
+            self.update()
+        day, count = self._series[nearest]
+        tip = f"{day.month}月{day.day}日：{count} 条记录" if count else f"{day.month}月{day.day}日：无记录"
+        QToolTip.showText(event.globalPosition().toPoint(), tip, self)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover_index = None
+        self.update()

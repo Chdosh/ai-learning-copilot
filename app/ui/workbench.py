@@ -60,10 +60,14 @@ from app.ui.theme import (
     PRIMARY_SOFT,
     RADIUS_LG,
     RADIUS_MD,
+    SURFACE_MUTED,
     TEXT,
     TEXT_SECONDARY,
     apply_primary_button_style,
+    badge_qss,
     button_qss,
+    create_card,
+    section_title,
 )
 
 PRESET_DOMAINS = ["通用"] + list(DOMAIN_KEYWORDS.keys())
@@ -81,17 +85,6 @@ def _record_display(record: ContextRecord | None) -> str:
     return (record.name or "").strip() or _direction_name(
         record.domain or "通用", record.scene or "通用"
     )
-
-
-def _card_title(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setStyleSheet(
-        f"color: {TEXT_SECONDARY}; background: transparent; border-left: 3px solid {PRIMARY}; "
-        "padding-left: 8px;"
-    )
-    label.setFixedHeight(22)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return label
 
 
 class DirectionRepairDialog(QDialog):
@@ -155,7 +148,7 @@ class DirectionAnalysisPreviewDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        layout.addWidget(_card_title("识别到以下学习方向，确认后填入表单："))
+        layout.addWidget(section_title("识别到以下学习方向，确认后填入表单："))
 
         info = QLabel(
             f"领域：{domain}\n场景：{scene}\n"
@@ -192,17 +185,18 @@ class DirectionAnalysisPreviewDialog(QDialog):
 
 _ROW_BUTTON_QSS = f"""
 QPushButton {{
-    background: transparent;
-    border: 1px solid {BORDER};
+    background: {SURFACE_MUTED};
+    border: none;
     border-radius: {RADIUS_MD};
     min-width: 36px;
-    min-height: 22px;
-    padding: 2px 8px;
+    min-height: 24px;
+    padding: 2px 10px;
     color: {TEXT_SECONDARY};
-    font-size: 13px;
+    font-size: 12px;
+    font-weight: 500;
 }}
-QPushButton:hover {{ border-color: {PRIMARY}; color: {PRIMARY}; }}
-QPushButton:pressed {{ background: {PRIMARY_SOFT}; }}
+QPushButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
+QPushButton:pressed {{ background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; }}
 """
 
 
@@ -246,14 +240,12 @@ class WorkbenchPage(QWidget):
         # 左侧只承担快速切换：预设选择即生效，不出现编辑/保存动作。
         self.quick_card = self._build_card("quickDirectionCard")
         quick_layout = QVBoxLayout(self.quick_card)
-        quick_layout.setContentsMargins(16, 14, 16, 16)
+        quick_layout.setContentsMargins(18, 16, 18, 18)
         quick_layout.setSpacing(10)
-        quick_layout.addWidget(_card_title("快速方向"))
+        quick_layout.addWidget(section_title("快速方向"))
 
         self.direction_status_label = QLabel("当前生效：通用（临时）")
-        self.direction_status_label.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 600;"
-        )
+        self.direction_status_label.setStyleSheet(badge_qss("primary"))
         self.direction_status_label.setWordWrap(True)
         quick_layout.addWidget(self.direction_status_label)
 
@@ -321,9 +313,9 @@ class WorkbenchPage(QWidget):
         # 右侧才放自定义、编辑、保存和智能识别，避免污染预设路径。
         self.custom_card = self._build_card("customDirectionCard")
         custom_layout = QVBoxLayout(self.custom_card)
-        custom_layout.setContentsMargins(16, 14, 16, 16)
+        custom_layout.setContentsMargins(18, 16, 18, 18)
         custom_layout.setSpacing(10)
-        custom_layout.addWidget(_card_title("自定义与智能识别"))
+        custom_layout.addWidget(section_title("自定义与智能识别"))
         custom_help = QLabel("需要自定义名称、回答偏好，或让系统从一段内容判断领域与场景时再展开。")
         custom_help.setStyleSheet(f"color: {MUTED}; font-size: {FONT_MICRO};")
         custom_help.setWordWrap(True)
@@ -399,7 +391,7 @@ class WorkbenchPage(QWidget):
         source_composer = QFrame()
         source_composer.setObjectName("sourceComposer")
         source_composer.setStyleSheet(
-            f"QFrame#sourceComposer {{ background: {CARD}; border: 1px solid {BORDER}; "
+            f"QFrame#sourceComposer {{ background: {SURFACE_MUTED}; border: 1px solid {BORDER}; "
             f"border-radius: {RADIUS_LG}; }}"
         )
         composer_layout = QHBoxLayout(source_composer)
@@ -411,8 +403,8 @@ class WorkbenchPage(QWidget):
         )
         self.context_source_input.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.context_source_input.setStyleSheet(
-            "QTextEdit { border: none; background: transparent; padding: 4px 8px; "
-            "selection-background-color: #EFF4FF; }"
+            f"QTextEdit {{ border: none; background: transparent; padding: 4px 8px; "
+            f"selection-background-color: {PRIMARY_SOFT}; }}"
         )
         self.context_source_input.setFixedHeight(64)
         self.context_source_input.textChanged.connect(self._update_analyze_button_state)
@@ -502,14 +494,7 @@ class WorkbenchPage(QWidget):
         outer.addWidget(scroll)
 
     def _build_card(self, object_name: str = "workbenchCard") -> QFrame:
-        card = QFrame()
-        card.setObjectName(object_name)
-        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        card.setStyleSheet(
-            f"QFrame#{object_name} {{ background: {CARD}; border: 1px solid {BORDER}; "
-            f"border-radius: {RADIUS_LG}; }}"
-        )
-        return card
+        return create_card(object_name)
 
     @staticmethod
     def _build_preset_combo(presets: list[str], tooltip: str) -> ChevronComboBox:

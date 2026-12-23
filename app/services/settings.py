@@ -15,6 +15,7 @@ from app.services.prompt_builder import render_context_block
 DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-v4-flash"
 DEFAULT_HOTKEY = "<ctrl>+<alt>+t"
+DEFAULT_CLIPBOARD_HOTKEY = "<ctrl>+<alt>+v"
 DEFAULT_RESULT_FONT_SIZE = 12
 MIN_RESULT_FONT_SIZE = 10
 MAX_RESULT_FONT_SIZE = 18
@@ -209,6 +210,7 @@ class AppSettings:
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
     hotkey: str = DEFAULT_HOTKEY
+    clipboard_hotkey: str = DEFAULT_CLIPBOARD_HOTKEY
     save_screenshots: bool = False
     context_block: str = ""
     current_context_id: int | None = None
@@ -247,6 +249,7 @@ class AppSettings:
             base_url=values.get("base_url") or os.environ.get("OPENAI_BASE_URL", DEFAULT_BASE_URL),
             model=values.get("model") or os.environ.get("OPENAI_MODEL", DEFAULT_MODEL),
             hotkey=values.get("hotkey") or DEFAULT_HOTKEY,
+            clipboard_hotkey=values.get("clipboard_hotkey", DEFAULT_CLIPBOARD_HOTKEY),
             save_screenshots=(values.get("save_screenshots", "false").lower() == "true"),
             context_block=values.get("context_block") or "",
             current_context_id=current_context_id,
@@ -264,6 +267,7 @@ class AppSettings:
             "base_url": self.base_url,
             "model": self.model,
             "hotkey": self.hotkey,
+            "clipboard_hotkey": self.clipboard_hotkey,
             "save_screenshots": "true" if self.save_screenshots else "false",
             "context_block": self.context_block,
             "current_context_id": "" if self.current_context_id is None else str(self.current_context_id),
