@@ -45,7 +45,6 @@ from app.services.context_detector import (
 )
 from app.services.history_store import ContextRecord, HistoryStore
 from app.services.settings import SettingsService
-from app.ui import theme as _theme
 from app.ui.theme import (
     ArrowSendButton,
     ChevronComboBox,
@@ -84,7 +83,7 @@ class DirectionRepairDialog(QDialog):
         layout.setSpacing(10)
         tip = QLabel("以下记录的名称与领域/场景不一致，按「名称优先、场景保留」修复，可逐条取消勾选：")
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color: {_theme.TEXT_SECONDARY};")
+        tip.setProperty("role", "secondary")
         layout.addWidget(tip)
 
         self.checkboxes: list[QCheckBox] = []
@@ -138,11 +137,11 @@ class DirectionAnalysisPreviewDialog(QDialog):
             f"领域：{domain}\n场景：{scene}\n"
             f"命中关键词：{'、'.join(keywords) if keywords else '（无）'}"
         )
-        info.setStyleSheet(f"color: {_theme.TEXT_SECONDARY}; font-size: 13px;")
+        info.setProperty("role", "body")
         layout.addWidget(info)
 
         summary_title = QLabel("建议背景要点")
-        summary_title.setStyleSheet(f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO};")
+        summary_title.setProperty("role", "muted")
         layout.addWidget(summary_title)
         summary_box = QTextEdit()
         summary_box.setReadOnly(True)
@@ -165,24 +164,6 @@ class DirectionAnalysisPreviewDialog(QDialog):
 
     def apply_requested(self) -> bool:
         return self._apply_requested
-
-
-def _row_button_qss() -> str:
-    return f"""
-QPushButton {{
-    background: {_theme.SURFACE_MUTED};
-    border: none;
-    border-radius: {_theme.RADIUS_MD};
-    min-width: 36px;
-    min-height: 24px;
-    padding: 2px 10px;
-    color: {_theme.TEXT_SECONDARY};
-    font-size: 12px;
-    font-weight: 500;
-}}
-QPushButton:hover {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY}; }}
-QPushButton:pressed {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY_DARK}; }}
-"""
 
 
 class WorkbenchPage(QWidget):
@@ -210,7 +191,7 @@ class WorkbenchPage(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         centered = QWidget()
         centered_layout = QHBoxLayout(centered)
-        centered_layout.setContentsMargins(24, 18, 24, 18)
+        centered_layout.setContentsMargins(24, 14, 24, 14)
         centered_layout.addStretch(1)
         content = QWidget()
         content.setMaximumWidth(1120)
@@ -218,7 +199,7 @@ class WorkbenchPage(QWidget):
         centered_layout.addStretch(1)
         page_stack = QVBoxLayout(content)
         page_stack.setContentsMargins(0, 0, 0, 0)
-        page_stack.setSpacing(14)
+        page_stack.setSpacing(10)
 
         page_heading = QLabel("工作台")
         page_heading.setObjectName("pageTitle")
@@ -297,8 +278,8 @@ class WorkbenchPage(QWidget):
         # 右侧才放自定义、编辑、保存和智能识别，避免污染预设路径。
         self.custom_card = self._build_card("customDirectionCard")
         custom_layout = QVBoxLayout(self.custom_card)
-        custom_layout.setContentsMargins(22, 18, 22, 20)
-        custom_layout.setSpacing(10)
+        custom_layout.setContentsMargins(22, 16, 22, 18)
+        custom_layout.setSpacing(8)
         custom_layout.addWidget(section_title("自定义与智能识别"))
         custom_help = QLabel("需要自定义名称、回答偏好，或让系统从一段内容判断领域与场景时再展开。")
         custom_help.setProperty("role", "muted")
@@ -308,13 +289,13 @@ class WorkbenchPage(QWidget):
         entry_row = QHBoxLayout()
         entry_row.setSpacing(8)
         self.advanced_toggle = QPushButton("自定义方向")
-        self.advanced_toggle.setObjectName("softButton")
         self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.advanced_toggle.setToolTip("展开自定义方向编辑器")
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
         entry_row.addWidget(self.advanced_toggle)
         self.smart_detect_button = QPushButton("智能识别场景")
-        self.smart_detect_button.setObjectName("softButton")
+        self.smart_detect_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.smart_detect_button.setToolTip("粘贴摘要或内容，由系统建议领域与场景")
         self.smart_detect_button.clicked.connect(self._open_smart_detection)
         entry_row.addWidget(self.smart_detect_button)
@@ -326,13 +307,12 @@ class WorkbenchPage(QWidget):
         self.advanced_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         advanced_layout = QVBoxLayout(self.advanced_panel)
         advanced_layout.setContentsMargins(0, 2, 0, 0)
-        advanced_layout.setSpacing(8)
+        advanced_layout.setSpacing(6)
 
         form_row = QHBoxLayout()
         form_row.setSpacing(10)
         domain_column = QWidget()
         domain_column.setObjectName("fieldColumn")
-        domain_column.setStyleSheet("QWidget#fieldColumn { background: transparent; }")
         domain_layout = QVBoxLayout(domain_column)
         domain_layout.setContentsMargins(0, 0, 0, 0)
         domain_layout.setSpacing(4)
@@ -346,7 +326,6 @@ class WorkbenchPage(QWidget):
 
         scene_column = QWidget()
         scene_column.setObjectName("fieldColumn")
-        scene_column.setStyleSheet("QWidget#fieldColumn { background: transparent; }")
         scene_layout = QVBoxLayout(scene_column)
         scene_layout.setContentsMargins(0, 0, 0, 0)
         scene_layout.setSpacing(4)
@@ -374,15 +353,13 @@ class WorkbenchPage(QWidget):
         source_composer = QFrame()
         source_composer.setObjectName("sourceComposer")
         composer_layout = QHBoxLayout(source_composer)
-        composer_layout.setContentsMargins(8, 8, 8, 8)
-        composer_layout.setSpacing(8)
+        composer_layout.setContentsMargins(6, 6, 8, 6)
+        composer_layout.setSpacing(6)
         self.context_source_input = QTextEdit()
         self.context_source_input.setObjectName("transparentInput")
-        self.context_source_input.setPlaceholderText(
-            "粘贴论文摘要或专业内容概述，用于推荐领域、场景并提取回答上下文"
-        )
+        self.context_source_input.setPlaceholderText("粘贴论文摘要或内容概述，自动识别领域与场景")
         self.context_source_input.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.context_source_input.setFixedHeight(64)
+        self.context_source_input.setFixedHeight(56)
         self.context_source_input.textChanged.connect(self._update_analyze_button_state)
         composer_layout.addWidget(self.context_source_input, 1)
         self.analyze_context_button = ArrowSendButton()
@@ -403,7 +380,7 @@ class WorkbenchPage(QWidget):
         advanced_layout.addWidget(summary_title)
         self.summary_input = QTextEdit()
         self.summary_input.setPlaceholderText("AI 会结合这些信息理解截图或文本，留空则按通用行为解释。")
-        self.summary_input.setFixedHeight(58)
+        self.summary_input.setFixedHeight(48)
         self.summary_input.textChanged.connect(self._on_form_edited)
         advanced_layout.addWidget(self.summary_input)
 
@@ -777,25 +754,21 @@ class WorkbenchPage(QWidget):
         row = QWidget()
         row.setObjectName("directionRow")
         row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        row.setStyleSheet("QWidget#directionRow { background: transparent; }")
         layout = QHBoxLayout(row)
         layout.setContentsMargins(6, 3, 6, 3)
         layout.setSpacing(6)
 
         name_label = QLabel(display)
-        name_label.setStyleSheet(f"color: {_theme.TEXT}; font-size: 13px; background: transparent;")
         layout.addWidget(name_label, 1)
 
         if is_current:
             badge = QLabel("✓ 当前")
-            badge.setStyleSheet(
-                f"color: {_theme.primary_soft_fg()}; background: {_theme.PRIMARY_SOFT}; "
-                f"border-radius: 8px; padding: 2px 8px; font-size: {_theme.FONT_MICRO}; font-weight: 600;"
-            )
+            badge.setProperty("badge", "primary")
             layout.addWidget(badge)
 
         edit_button = QPushButton("编辑")
-        edit_button.setStyleSheet(_row_button_qss())
+        edit_button.setObjectName("rowActionBtn")
+        edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
         edit_button.clicked.connect(
             lambda checked=False, cid=record.id: self._edit_direction(cid)
         )

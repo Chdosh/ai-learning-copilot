@@ -458,6 +458,7 @@ class ResultWindow(QWidget):
 
     def _apply_style(self) -> None:
         primary_fg = _theme.primary_soft_fg()
+        # 15px <= 32px/2：折叠浮动条（高约 32~34px）与展开弹窗都能稳定呈现圆润胶囊角，绝不退化为直角方块
         self.setStyleSheet(
             f"""
             QWidget#resultWindow {{
@@ -468,8 +469,8 @@ class ResultWindow(QWidget):
             }}
             QFrame#resultCard {{
                 background: {_theme.CARD};
-                border: 1px solid {_theme.CARD_BORDER};
-                border-radius: {_theme.RADIUS_LG};
+                border: 1px solid {_theme.BORDER};
+                border-radius: 15px;
             }}
             QWidget#resultWindow QLabel {{
                 color: {_theme.TEXT};
@@ -482,6 +483,13 @@ class ResultWindow(QWidget):
                 border: 0;
                 padding: 0;
                 font-size: {max(MIN_RESULT_FONT_SIZE, self._font_size - 2)}px;
+            }}
+            QWidget#resultWindow QLabel#dragHandle {{
+                background: transparent;
+                border: 0;
+                padding: 0;
+                min-height: 0;
+                max-height: 24px;
             }}
             QTextBrowser#resultBody {{
                 color: {_theme.TEXT_SECONDARY};
@@ -509,6 +517,51 @@ class ResultWindow(QWidget):
                 font-size: 12px;
                 font-weight: 500;
             }}
+            QWidget#resultWindow QLabel#recalledPrefix {{
+                color: {_theme.MUTED};
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QLineEdit#followupInput {{
+                color: {_theme.TEXT};
+                background: {_theme.SURFACE_MUTED};
+                border: 1px solid transparent;
+                border-radius: 10px;
+                min-height: 20px;
+                padding: 3px 10px;
+                selection-background-color: {_theme.PRIMARY_SOFT};
+            }}
+            QLineEdit#followupInput:focus {{
+                background: {_theme.CARD};
+                border-color: {_theme.PRIMARY};
+            }}
+            QWidget#resultWindow QPushButton {{
+                min-height: 24px;
+                border-radius: 11px;
+                padding: 0 12px;
+                font-size: 12px;
+                background: {_theme.SURFACE_MUTED};
+                border: none;
+                color: {_theme.TEXT_SECONDARY};
+            }}
+            QWidget#resultWindow QPushButton:hover {{
+                background: {_theme.SURFACE_HOVER};
+                color: {_theme.PRIMARY};
+            }}
+            QWidget#resultWindow QPushButton#primaryButton {{
+                color: #ffffff;
+                background: {_theme.PRIMARY};
+                border: none;
+                font-weight: 600;
+            }}
+            QWidget#resultWindow QPushButton#primaryButton:hover {{
+                background: {_theme.PRIMARY_DARK};
+                color: #ffffff;
+            }}
+            QWidget#resultWindow QPushButton#primaryButton:disabled {{
+                background: {_theme.SURFACE_MUTED};
+                color: {_theme.DISABLED};
+            }}
             QWidget#resultWindow QPushButton#conflictSwitchButton {{
                 background: {_theme.CARD};
                 color: {_theme.WARNING};
@@ -523,15 +576,10 @@ class ResultWindow(QWidget):
                 color: #ffffff;
                 border-color: {_theme.WARNING};
             }}
-            QWidget#resultWindow QLabel#recalledPrefix {{
-                color: {_theme.MUTED};
-                font-size: 11px;
-                font-weight: 600;
-            }}
             QWidget#resultWindow QPushButton#recalledChip {{
                 background: {_theme.PRIMARY_SOFT};
                 color: {primary_fg};
-                border: 1px solid transparent;
+                border: none;
                 border-radius: 9px;
                 padding: 0 8px;
                 min-height: 20px;
@@ -545,7 +593,7 @@ class ResultWindow(QWidget):
             QWidget#resultWindow QPushButton#termFavChip {{
                 background: {_theme.SURFACE_MUTED};
                 color: {_theme.TEXT_SECONDARY};
-                border: 1px solid transparent;
+                border: none;
                 border-radius: 10px;
                 padding: 0 9px;
                 min-height: 22px;
@@ -564,7 +612,7 @@ class ResultWindow(QWidget):
             QWidget#resultWindow QPushButton#quickFollowupChip {{
                 background: {_theme.SURFACE_MUTED};
                 color: {_theme.MUTED};
-                border: 1px solid transparent;
+                border: none;
                 border-radius: 9px;
                 padding: 0 8px;
                 min-height: 20px;
@@ -575,56 +623,18 @@ class ResultWindow(QWidget):
                 background: {_theme.PRIMARY_SOFT};
                 color: {_theme.PRIMARY};
             }}
-            QLineEdit#followupInput {{
-                color: {_theme.TEXT};
-                background: {_theme.SURFACE_MUTED};
-                border: 1px solid transparent;
-                border-radius: {_theme.RADIUS_MD};
-                padding: 4px 10px;
-                selection-background-color: {_theme.PRIMARY_SOFT};
-            }}
-            QLineEdit#followupInput:focus {{
-                background: {_theme.CARD};
-                border-color: {_theme.PRIMARY};
-            }}
-            QWidget#resultWindow QPushButton {{
-                min-height: 24px;
-                border-radius: 12px;
-                padding: 0 12px;
-                font-size: 12px;
-                background: {_theme.SURFACE_MUTED};
-                border: none;
-                color: {_theme.TEXT_SECONDARY};
-            }}
-            QWidget#resultWindow QPushButton:hover {{
-                background: {_theme.SURFACE_HOVER};
-                color: {_theme.PRIMARY};
-            }}
-            QWidget#resultWindow QPushButton#barCaptureButton,
-            QWidget#resultWindow QPushButton#monitorButton,
-            QWidget#resultWindow QPushButton#barToggleButton,
-            QWidget#resultWindow QPushButton#closeButton,
-            QLabel#dragHandle {{
-                min-height: 0;
-                max-height: 24px;
-                padding: 0;
-            }}
-            QWidget#resultWindow QPushButton#primaryButton {{
-                color: #ffffff;
-                background: {_theme.PRIMARY};
-                border: 1px solid {_theme.PRIMARY};
-                font-weight: 600;
-            }}
-            QWidget#resultWindow QPushButton#primaryButton:hover {{ background: {_theme.PRIMARY_DARK}; border-color: {_theme.PRIMARY_DARK}; color: #ffffff; }}
-            QWidget#resultWindow QPushButton#primaryButton:disabled {{ background: {_theme.SURFACE_MUTED}; border-color: transparent; color: {_theme.DISABLED}; }}
             QWidget#resultWindow QPushButton#moreButton {{
                 color: {_theme.MUTED};
                 background: transparent;
                 border: 0;
+                border-radius: 8px;
                 padding: 0 2px;
                 font-size: 14px;
             }}
-            QWidget#resultWindow QPushButton#moreButton:hover {{ color: {_theme.TEXT}; background: {_theme.SURFACE_MUTED}; }}
+            QWidget#resultWindow QPushButton#moreButton:hover {{
+                color: {_theme.TEXT};
+                background: {_theme.SURFACE_MUTED};
+            }}
             QPushButton#moreButton::menu-indicator {{
                 image: none;
                 width: 0;
@@ -636,27 +646,22 @@ class ResultWindow(QWidget):
             QWidget#resultWindow QPushButton#barToggleButton {{
                 background: transparent;
                 border: 0;
+                border-radius: {_theme.RADIUS_SM};
                 padding: 0;
                 min-height: 0;
+                max-height: 24px;
             }}
             QWidget#resultWindow QPushButton#closeButton:hover,
             QWidget#resultWindow QPushButton#barCaptureButton:hover,
             QWidget#resultWindow QPushButton#monitorButton:hover,
             QWidget#resultWindow QPushButton#barToggleButton:hover {{
                 background: {_theme.SURFACE_MUTED};
-                border-radius: {_theme.RADIUS_SM};
             }}
             QWidget#resultWindow QPushButton#monitorButton:checked {{
                 background: {_theme.PRIMARY_SOFT};
-                border-radius: {_theme.RADIUS_SM};
             }}
             QWidget#resultWindow QPushButton#barCaptureButton:disabled,
             QWidget#resultWindow QPushButton#barToggleButton:disabled {{ background: transparent; }}
-            QLabel#dragHandle {{
-                background: transparent;
-                border: 0;
-                padding: 0;
-            }}
             QMenu#resultMenu {{
                 color: {_theme.TEXT_SECONDARY};
                 background: {_theme.CARD};
@@ -666,7 +671,7 @@ class ResultWindow(QWidget):
             }}
             QMenu#resultMenu::item {{
                 padding: 6px 18px 6px 10px;
-                border-radius: {_theme.RADIUS_SM};
+                border-radius: 6px;
             }}
             QMenu#resultMenu::item:selected {{ background: {_theme.PRIMARY_SOFT}; color: {_theme.PRIMARY}; }}
             QTextBrowser#resultBody QScrollBar:vertical {{

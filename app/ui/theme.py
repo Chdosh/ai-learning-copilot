@@ -36,9 +36,9 @@ LIGHT_PALETTE: dict[str, object] = {
     "CARD": "#FFFFFF",
     "SURFACE_MUTED": "#EEF1F6",
     "SURFACE_HOVER": "#E4E9F2",
-    "BORDER": "#E5E9F0",
-    "BORDER_LIGHT": "#F0F2F7",
-    "CARD_BORDER": "#EEF1F6",
+    "BORDER": "#DCE2EC",
+    "BORDER_LIGHT": "#EEF1F6",
+    "CARD_BORDER": "#E5EAF2",
     "SCROLLBAR_HANDLE": "#CBD3DF",
     "SCROLLBAR_ACTIVE": "#8AB8FF",
     "SWITCH_OFF": "#CFD7E4",
@@ -128,10 +128,10 @@ CHART_HEAT_LEVELS: list[str] = list(LIGHT_PALETTE["CHART_HEAT_LEVELS"])  # type:
 CHART_CATEGORICAL: list[str] = list(LIGHT_PALETTE["CHART_CATEGORICAL"])  # type: ignore[arg-type]
 
 # ---- 圆角 / 字号 / 字体 ----
-RADIUS_SM = "10px"
-RADIUS_MD = "14px"
-RADIUS_LG = "20px"
-RADIUS_PILL = "18px"
+RADIUS_SM = "8px"
+RADIUS_MD = "10px"
+RADIUS_LG = "16px"
+RADIUS_PILL = "16px"
 
 FONT_MICRO = "12px"
 FONT_BODY = "13px"
@@ -262,40 +262,13 @@ def badge_qss(tone: str = "neutral") -> str:
     )
 
 
-def nav_qss() -> str:
-    return f"""
-    QPushButton {{
-        text-align: left;
-        padding: 8px 12px;
-        border: 0;
-        border-radius: {RADIUS_MD};
-        background: transparent;
-        color: {TEXT_SECONDARY};
-        font-weight: 500;
-    }}
-    QPushButton:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
-    QPushButton:checked {{ background: {CARD}; color: {PRIMARY}; font-weight: 600; }}
-    """
-
-
-def card_qss(object_name: str = "card") -> str:
-    border = f"1px solid {CARD_BORDER}" if _THEME_MODE == "dark" else "none"
-    return f"""
-    QFrame#{object_name} {{
-        background: {CARD};
-        border: {border};
-        border-radius: {RADIUS_LG};
-    }}
-    """
-
-
 def apply_card_shadow(frame: QFrame) -> None:
     """为卡片挂载 FlClash 风格的极柔和环境阴影（深色模式下自动关闭，靠明度层级区隔）。"""
     effect = frame.graphicsEffect()
     if not isinstance(effect, QGraphicsDropShadowEffect):
         effect = QGraphicsDropShadowEffect(frame)
-        effect.setBlurRadius(22)
-        effect.setOffset(0, 4)
+        effect.setBlurRadius(20)
+        effect.setOffset(0, 3)
         effect.setColor(QColor(15, 23, 42, 16))
         frame.setGraphicsEffect(effect)
     effect.setEnabled(_THEME_MODE != "dark")
@@ -304,7 +277,10 @@ def apply_card_shadow(frame: QFrame) -> None:
 def refresh_card_shadows(root: QWidget) -> None:
     """切主题后批量同步所有卡片阴影开关。"""
     for frame in root.findChildren(QFrame):
-        if frame.property("card") is True:
+        if frame.property("card") is True or frame.objectName() in (
+            "sidebarCard",
+            "sidebarUtilPill",
+        ):
             apply_card_shadow(frame)
 
 
@@ -408,6 +384,9 @@ QLabel#statusBar {{
 }}
 QLabel[role="muted"] {{ color: {MUTED}; font-size: {FONT_MICRO}; }}
 QLabel[role="secondary"] {{ color: {TEXT_SECONDARY}; }}
+QLabel[role="body"] {{ color: {TEXT_SECONDARY}; font-size: {FONT_BODY}; }}
+QLabel[role="smallBody"] {{ color: {TEXT_SECONDARY}; font-size: {FONT_MICRO}; }}
+QLabel[role="itemTitle"] {{ color: {TEXT}; font-size: 15px; font-weight: 600; }}
 QLabel[role="title"] {{ font-size: 17px; font-weight: 700; color: {TEXT}; }}
 QLabel[role="kpiValue"] {{ color: {TEXT}; font-size: 26px; font-weight: 700; }}
 QLabel[role="heroValue"] {{ color: {TEXT}; font-size: 28px; font-weight: 700; }}
@@ -448,9 +427,21 @@ QFrame#accumulationRow, QFrame#tipRow {{
     border-radius: 0;
 }}
 QWidget#pageCanvas, QWidget#readingPanel, QFrame#settingsNav {{ background: {BG}; }}
+QWidget#learningRightPanel,
+QWidget#accumulationList,
+QWidget#tipsList,
+QWidget#relatedPanel,
+QWidget#relatedRow,
+QWidget#recommendationRow,
+QWidget#fieldColumn,
+QWidget#directionRow,
+QWidget#answerPanel,
+QWidget#termDetailPanel {{
+    background: transparent;
+    border: none;
+}}
 QWidget#sessionPanel {{ background: {BG}; border-right: 1px solid {BORDER_LIGHT}; }}
 QWidget#advancedPanel {{ background: {CARD}; }}
-QWidget#termDetailPanel {{ background: transparent; border: none; }}
 QFrame#followupComposer {{
     background: {SURFACE_MUTED};
     border: 1px solid transparent;
@@ -505,13 +496,24 @@ QTextEdit#readonlyBox {{
 QComboBox {{
     background: {SURFACE_MUTED};
     border: 1px solid transparent;
-    border-radius: 14px;
-    padding: 0 24px 0 12px;
+    border-radius: {RADIUS_MD};
+    padding: 0 22px 0 12px;
     color: {TEXT_SECONDARY};
     min-height: 30px;
 }}
 QComboBox:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
 QComboBox:focus {{ background: {SURFACE_MUTED}; border: 1px solid transparent; }}
+QComboBox QLineEdit {{
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    color: {TEXT};
+}}
+QComboBox QLineEdit:hover, QComboBox QLineEdit:focus {{
+    background: transparent;
+    border: none;
+}}
 QComboBox#pillCombo {{
     background: {SURFACE_MUTED};
     border: 1px solid transparent;
@@ -582,26 +584,28 @@ QPushButton#dangerButton {{
     background: {DANGER_SOFT};
     color: {DANGER};
     border: none;
-    border-radius: 14px;
+    border-radius: {RADIUS_MD};
     padding: 6px 14px;
     font-weight: 500;
 }}
 QPushButton#dangerButton:hover {{ background: {DANGER_BORDER}; color: {DANGER}; }}
-QPushButton#softButton {{
+QPushButton#rowActionBtn {{
     background: {SURFACE_MUTED};
     border: none;
-    border-radius: 14px;
-    padding: 6px 14px;
+    border-radius: {RADIUS_SM};
+    min-width: 36px;
+    min-height: 24px;
+    padding: 2px 10px;
     color: {TEXT_SECONDARY};
+    font-size: 12px;
     font-weight: 500;
 }}
-QPushButton#softButton:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
-QPushButton#softButton:checked {{ background: {PRIMARY}; color: #ffffff; }}
+QPushButton#rowActionBtn:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY}; }}
 QPushButton#linkButton {{
     background: transparent;
     border: none;
-    padding: 2px 6px;
-    border-radius: 8px;
+    padding: 2px 4px;
+    border-radius: 6px;
     color: {PRIMARY};
     text-align: left;
     font-weight: 500;
@@ -745,9 +749,8 @@ QLabel#termReasonsLabel {{
 {thin_browser_qss("sourceBrowser")}
 {thin_browser_qss("readingBrowser")}
 
-QScrollBar:vertical, QScrollBar:horizontal {{ border: none; background: transparent; margin: 4px; }}
-QScrollBar:vertical {{ width: 6px; }}
-QScrollBar:horizontal {{ height: 6px; }}
+QScrollBar:vertical {{ border: none; background: transparent; margin: 4px; width: 6px; }}
+QScrollBar:horizontal {{ border: none; background: transparent; margin: 4px; height: 6px; }}
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
     background: {SCROLLBAR_HANDLE};
     border-radius: 3px;
@@ -766,28 +769,6 @@ QScrollBar::corner {{ background: transparent; }}
 
 
 APP_STYLE = build_app_style()
-
-
-def ensure_label_backgrounds_transparent(root: QWidget) -> None:
-    """Remove inherited widget fills from labels without an intentional background."""
-    labels = [root] if isinstance(root, QLabel) else []
-    labels.extend(root.findChildren(QLabel))
-    for label in labels:
-        if label.property("badge") is not None or label.objectName() in (
-            "statusBar",
-            "termReasonsLabel",
-            "termDomainBadge",
-        ):
-            continue
-        style = label.styleSheet()
-        normalized = style.lower()
-        if any(
-            property_name in normalized
-            for property_name in ("background:", "background-color:", "background-image:")
-        ):
-            continue
-        suffix = "background: transparent;"
-        label.setStyleSheet(f"{style.rstrip()}\n{suffix}" if style.strip() else suffix)
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,6 @@ from app.services.knowledge_base import (
 )
 from app.services.settings import SettingsService
 from app.ui.review import ReviewDialog
-from app.ui import theme as _theme
 from app.ui.theme import (
     ChevronComboBox,
     apply_primary_button_style,
@@ -122,7 +121,6 @@ class LearningPage(QWidget):
         self.right_panel.setObjectName("learningRightPanel")
         self.right_panel.setMinimumWidth(250)
         self.right_panel.setMaximumWidth(316)
-        self.right_panel.setStyleSheet("QWidget#learningRightPanel { background: transparent; }")
         self.right_layout = QVBoxLayout(self.right_panel)
         self.right_layout.setContentsMargins(0, 0, 0, 0)
         self.right_layout.setSpacing(14)
@@ -163,7 +161,6 @@ class LearningPage(QWidget):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Minimum,
         )
-        self.accumulation_list.setStyleSheet("QWidget#accumulationList { background: transparent; }")
         self.accumulation_list_layout = QVBoxLayout(self.accumulation_list)
         self.accumulation_list_layout.setContentsMargins(0, 0, 0, 0)
         self.accumulation_list_layout.setSpacing(6)
@@ -233,23 +230,19 @@ class LearningPage(QWidget):
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(8)
         title = QLabel(_term_display_name(item.term.term, item.term.chinese_name))
-        title.setStyleSheet(
-            f"color: {_theme.TEXT}; font-size: 15px; font-weight: 600; background: transparent;"
-        )
+        title.setProperty("role", "itemTitle")
         title.setWordWrap(True)
         title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         title_row.addWidget(title, 1)
         domain_pill = QLabel(item.term.domain or "通用")
-        domain_pill.setStyleSheet(_theme.badge_qss("neutral"))
+        domain_pill.setProperty("badge", "neutral")
         title_row.addWidget(domain_pill, 0, Qt.AlignmentFlag.AlignTop)
         box.addLayout(title_row)
 
         explanation_text = item.term.beginner_explanation.strip()
         if explanation_text:
             explanation = QLabel(explanation_text)
-            explanation.setStyleSheet(
-                f"color: {_theme.TEXT_SECONDARY}; font-size: 13px; background: transparent;"
-            )
+            explanation.setProperty("role", "body")
             explanation.setWordWrap(True)
             explanation.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             box.addWidget(explanation)
@@ -259,9 +252,7 @@ class LearningPage(QWidget):
         if item.reasons:
             meta_parts.extend(item.reasons)
         meta = QLabel(" · ".join(meta_parts))
-        meta.setStyleSheet(
-            f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent;"
-        )
+        meta.setProperty("role", "muted")
         meta.setWordWrap(True)
         meta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         box.addWidget(meta)
@@ -272,9 +263,10 @@ class LearningPage(QWidget):
         source_button = QPushButton(
             f"来源：{source_title}" if source_title else "查看原学习记录"
         )
+        source_button.setObjectName("linkButton")
         source_button.setProperty("capture_id", item.latest_capture_id)
+        source_button.setCursor(Qt.CursorShape.PointingHandCursor)
         source_button.setToolTip("回到这条知识最近出现的学习记录")
-        source_button.setStyleSheet(_theme.link_button_qss())
         source_button.setMinimumWidth(0)
         source_button.setSizePolicy(
             QSizePolicy.Policy.Ignored,
@@ -288,8 +280,9 @@ class LearningPage(QWidget):
 
         # P1.5-C：相关知识（同来源共现），点击惰性加载，无 N+1
         related_button = QPushButton("相关知识")
+        related_button.setObjectName("linkButton")
         related_button.setProperty("related", True)
-        related_button.setStyleSheet(_theme.link_button_qss())
+        related_button.setCursor(Qt.CursorShape.PointingHandCursor)
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(12)
@@ -299,7 +292,6 @@ class LearningPage(QWidget):
 
         related_panel = QWidget()
         related_panel.setObjectName("relatedPanel")
-        related_panel.setStyleSheet("QWidget#relatedPanel { background: transparent; }")
         related_panel_layout = QVBoxLayout(related_panel)
         related_panel_layout.setContentsMargins(8, 2, 0, 2)
         related_panel_layout.setSpacing(3)
@@ -333,7 +325,6 @@ class LearningPage(QWidget):
                 for related in page.items:
                     rel_row = QWidget()
                     rel_row.setObjectName("relatedRow")
-                    rel_row.setStyleSheet("QWidget#relatedRow { background: transparent; }")
                     rel_layout = QHBoxLayout(rel_row)
                     rel_layout.setContentsMargins(0, 0, 0, 0)
                     rel_layout.setSpacing(6)
@@ -345,15 +336,12 @@ class LearningPage(QWidget):
                         + "　—　"
                         + " · ".join(related.reasons)
                     )
-                    label.setStyleSheet(
-                        f"color: {_theme.TEXT_SECONDARY}; font-size: 12px; "
-                        "background: transparent;"
-                    )
+                    label.setProperty("role", "smallBody")
                     label.setWordWrap(True)
                     rel_layout.addWidget(label, 1)
                     view_btn = QPushButton("查看")
+                    view_btn.setObjectName("linkButton")
                     view_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                    view_btn.setStyleSheet(_theme.link_button_qss())
                     view_btn.clicked.connect(
                         lambda _checked=False, tid=related.term.id: self.term_selected.emit(tid)
                     )
@@ -361,9 +349,7 @@ class LearningPage(QWidget):
                     layout.addWidget(rel_row)
             else:
                 empty = QLabel("暂无相关知识（还没有和它出现在同一来源的知识）")
-                empty.setStyleSheet(
-                    f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent;"
-                )
+                empty.setProperty("role", "muted")
                 empty.setWordWrap(True)
                 layout.addWidget(empty)
             self._build_recommendation_section(layout, item, current_context_id, effective_domain)
@@ -389,22 +375,16 @@ class LearningPage(QWidget):
             )
         )
         title = QLabel("延伸推荐")
-        title.setStyleSheet(
-            f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent; "
-            "margin-top: 4px;"
-        )
+        title.setProperty("role", "muted")
         layout.addWidget(title)
         if not page.items:
             empty = QLabel("暂无延伸推荐")
-            empty.setStyleSheet(
-                f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent;"
-            )
+            empty.setProperty("role", "muted")
             layout.addWidget(empty)
             return
         for recommendation in page.items:
             row = QWidget()
             row.setObjectName("recommendationRow")
-            row.setStyleSheet("QWidget#recommendationRow { background: transparent; }")
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(6)
@@ -413,18 +393,18 @@ class LearningPage(QWidget):
                     recommendation.term.term,
                     recommendation.term.chinese_name,
                 )
+                label_text = f"{text}　—　{recommendation.reason}"
             else:
-                text = "学习建议"
-            label = QLabel(f"{text}　—　{recommendation.reason}")
-            label.setStyleSheet(
-                f"color: {_theme.TEXT_SECONDARY}; font-size: 12px; background: transparent;"
-            )
+                reason = recommendation.reason.strip()
+                label_text = reason if reason.startswith("学习建议") else f"学习建议　—　{reason}"
+            label = QLabel(label_text)
+            label.setProperty("role", "smallBody")
             label.setWordWrap(True)
             row_layout.addWidget(label, 1)
             if recommendation.term is not None:
                 view_btn = QPushButton("查看")
+                view_btn.setObjectName("linkButton")
                 view_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                view_btn.setStyleSheet(_theme.link_button_qss())
                 view_btn.clicked.connect(
                     lambda _checked=False, tid=recommendation.term.id: self.term_selected.emit(tid)
                 )
@@ -432,7 +412,6 @@ class LearningPage(QWidget):
                 fav_btn = QPushButton("★" if recommendation.term.favorite else "☆")
                 fav_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 fav_btn.setToolTip("收藏或取消收藏该术语")
-                fav_btn.setStyleSheet(_theme.button_qss())
                 fav_btn.clicked.connect(
                     lambda _checked=False, b=fav_btn, tid=recommendation.term.id: (
                         self._toggle_recommendation_favorite(tid, b)
@@ -441,8 +420,8 @@ class LearningPage(QWidget):
                 row_layout.addWidget(fav_btn)
             else:
                 explain_btn = QPushButton("解释")
+                explain_btn.setObjectName("linkButton")
                 explain_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                explain_btn.setStyleSheet(_theme.link_button_qss())
                 explain_btn.clicked.connect(
                     lambda _checked=False, prompt=recommendation.reason: (
                         self.explain_requested.emit(prompt)
@@ -451,7 +430,7 @@ class LearningPage(QWidget):
                 row_layout.addWidget(explain_btn)
             ignore_button = QPushButton("忽略")
             ignore_button.setProperty("recommendation_ignore", True)
-            ignore_button.setStyleSheet(_theme.button_qss())
+            ignore_button.setCursor(Qt.CursorShape.PointingHandCursor)
             ignore_button.clicked.connect(
                 lambda checked=False, r=row, rec=recommendation: (
                     self._ignore_recommendation_row(r, rec)
@@ -541,7 +520,6 @@ class LearningPage(QWidget):
 
         self.tips_list = QWidget()
         self.tips_list.setObjectName("tipsList")
-        self.tips_list.setStyleSheet("QWidget#tipsList { background: transparent; }")
         self.tips_list_layout = QVBoxLayout(self.tips_list)
         self.tips_list_layout.setContentsMargins(0, 0, 0, 0)
         self.tips_list_layout.setSpacing(6)
@@ -580,25 +558,23 @@ class LearningPage(QWidget):
 
         content = QLabel(tip.content)
         content.setWordWrap(True)
-        content.setStyleSheet(
-            f"color: {_theme.TEXT_SECONDARY}; font-size: 13px; background: transparent;"
-        )
+        content.setProperty("role", "body")
         box.addWidget(content)
 
         meta_row = QHBoxLayout()
         meta_row.setSpacing(6)
         meta = QLabel(f"{tip.domain or '通用'} · {tip.created_at.replace('T', ' ')[:16]}")
-        meta.setStyleSheet(f"color: {_theme.MUTED}; font-size: {_theme.FONT_MICRO}; background: transparent;")
+        meta.setProperty("role", "muted")
         meta_row.addWidget(meta)
         meta_row.addStretch(1)
         if tip.status == "pending":
             done_button = QPushButton("完成")
-            done_button.setStyleSheet(_theme.button_qss())
+            done_button.setCursor(Qt.CursorShape.PointingHandCursor)
             done_button.clicked.connect(
                 lambda checked=False, t=tip.id: self._set_tip_status(t, "done")
             )
             ignore_button = QPushButton("忽略")
-            ignore_button.setStyleSheet(_theme.button_qss())
+            ignore_button.setCursor(Qt.CursorShape.PointingHandCursor)
             ignore_button.clicked.connect(
                 lambda checked=False, t=tip.id: self._set_tip_status(t, "ignored")
             )

@@ -83,7 +83,6 @@ from app.ui.theme import (
     apply_smooth_font,
     build_app_style,
     create_card,
-    ensure_label_backgrounds_transparent,
     get_theme_mode,
     refresh_card_shadows,
     section_title,
@@ -211,7 +210,6 @@ class MainWindow(QMainWindow):
         self._set_native_titlebar_color()
         self._apply_text_size()
         self._build_ui()
-        ensure_label_backgrounds_transparent(self)
         self._build_tray()
         self._start_hotkey()
         self.overview_page.refresh()
@@ -700,7 +698,7 @@ class MainWindow(QMainWindow):
 
         util_pill = QFrame()
         util_pill.setObjectName("sidebarUtilPill")
-        util_pill.setProperty("card", True)
+        util_pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         util_pill.setFixedHeight(34)
         font_row = QHBoxLayout(util_pill)
         font_row.setContentsMargins(4, 3, 4, 3)
@@ -725,7 +723,6 @@ class MainWindow(QMainWindow):
 
         stats_card = QFrame()
         stats_card.setObjectName("sidebarCard")
-        stats_card.setProperty("card", True)
         stats_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         stats_grid = QGridLayout(stats_card)
         stats_grid.setContentsMargins(12, 10, 12, 10)
@@ -1374,7 +1371,6 @@ class MainWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; }")
 
         content = QWidget()
         content.setObjectName("pageCanvas")
@@ -1532,18 +1528,37 @@ class MainWindow(QMainWindow):
         for i, btn in enumerate(self.settings_nav_buttons):
             btn.setChecked(i == index)
 
-    def _settings_scroll(self, content: QWidget) -> QScrollArea:
+    def _settings_scroll(
+        self,
+        content: QWidget,
+        footer_buttons: list[QWidget] | None = None,
+    ) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; }")
         scroll.setWidget(content)
-        return scroll
+        if not footer_buttons:
+            return scroll
+        wrapper = _page()
+        wrapper_layout = QVBoxLayout(wrapper)
+        wrapper_layout.setContentsMargins(0, 0, 0, 0)
+        wrapper_layout.setSpacing(0)
+        wrapper_layout.addWidget(scroll, 1)
+        footer_bar = QWidget()
+        footer_bar.setObjectName("pageCanvas")
+        footer = QHBoxLayout(footer_bar)
+        footer.setContentsMargins(20, 8, 20, 14)
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        for btn in footer_buttons:
+            footer.addWidget(btn)
+        wrapper_layout.addWidget(footer_bar)
+        return wrapper
 
     def _build_settings_ai_page(self) -> None:
         self._settings_ai_content = QWidget()
         layout = QVBoxLayout(self._settings_ai_content)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(20, 16, 20, 10)
         layout.setSpacing(10)
 
         layout.addWidget(_page_title("AI 配置"))
@@ -1595,44 +1610,39 @@ class MainWindow(QMainWindow):
         preset_layout.addWidget(preset_note)
         layout.addWidget(preset_card)
 
-        layout.addSpacing(4)
-        local_title = QLabel("接入本地模型（Ollama 示例）")
-        local_title.setProperty("role", "secondary")
-        layout.addWidget(local_title)
+        local_card = _card()
+        local_layout = QVBoxLayout(local_card)
+        local_layout.setContentsMargins(16, 12, 16, 12)
+        local_layout.setSpacing(4)
+        local_layout.addWidget(_card_title("接入本地模型（Ollama / LM Studio）"))
         local_steps = [
-            "1. 安装 Ollama：https://ollama.com/download",
-            "2. 拉取模型（终端执行）：ollama pull qwen3",
-            "3. 本软件设置页填写：API Key 任意（如 ollama），"
-            "Base URL=http://localhost:11434/v1，模型名称=qwen3（或 ollama list 中任意已拉取的模型名）",
-            "4. 点击“测试连接”，通过后即可使用，无需联网、无调用费用",
-            "5. 其他本地工具（LM Studio 等）：Base URL=http://localhost:1234/v1，模型名填软件里已加载的模型",
+            "1. 安装 Ollama 并拉取模型：ollama pull qwen3",
+            "2. 点击上方「Ollama」预设自动填入 Base URL 与模型名，API Key 可保留默认占位值",
+            "3. 点击下方「测试连接」验证通过后保存即可离线零费用使用",
         ]
         for step in local_steps:
             lbl = QLabel(step)
             lbl.setProperty("role", "muted")
             lbl.setWordWrap(True)
-            layout.addWidget(lbl)
+            local_layout.addWidget(lbl)
+        layout.addWidget(local_card)
         layout.addStretch()
 
-        self._settings_ai_footer = QHBoxLayout()
-        self._settings_ai_footer.addStretch()
         diagnose_btn = _ghost_button("配置诊断")
         diagnose_btn.clicked.connect(self._run_diagnostics)
         test_btn = _ghost_button("测试连接")
         test_btn.clicked.connect(self._test_ai_connection)
         save_btn = _primary_button("保存设置")
         save_btn.clicked.connect(self.save_settings)
-        self._settings_ai_footer.addWidget(diagnose_btn)
-        self._settings_ai_footer.addWidget(test_btn)
-        self._settings_ai_footer.addWidget(save_btn)
-        layout.addLayout(self._settings_ai_footer)
 
-        self.settings_pages.addWidget(self._settings_scroll(self._settings_ai_content))
+        self.settings_pages.addWidget(
+            self._settings_scroll(self._settings_ai_content, [diagnose_btn, test_btn, save_btn])
+        )
 
     def _build_settings_ocr_page(self) -> None:
         self._settings_ocr_content = QWidget()
         layout = QVBoxLayout(self._settings_ocr_content)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(20, 16, 20, 10)
         layout.setSpacing(10)
 
         layout.addWidget(_page_title("OCR 配置"))
@@ -1647,36 +1657,21 @@ class MainWindow(QMainWindow):
                 ("语言", QLabel("简体中文 + English（内置模型）")),
                 ("检测状态", self.ocr_status_label),
             ],
+            "RapidOCR 使用随依赖内置的 ONNX 中英文识别模型，无需单独安装 Tesseract。",
         )
         layout.addWidget(ocr_card)
-
-        lang_title = QLabel("语言说明")
-        lang_title.setProperty("role", "secondary")
-        layout.addWidget(lang_title)
-        lang_info = [
-            "RapidOCR 使用内置中英文识别模型",
-            "无需安装 Tesseract 或额外语言包",
-            "模型文件随 Python 依赖一起安装",
-        ]
-        for info in lang_info:
-            lbl = QLabel(f"• {info}")
-            lbl.setProperty("role", "muted")
-            layout.addWidget(lbl)
         layout.addStretch()
 
-        footer = QHBoxLayout()
-        footer.addStretch()
         detect_btn = _ghost_button("重新检测")
         detect_btn.clicked.connect(self.refresh_ocr_status)
-        footer.addWidget(detect_btn)
-        layout.addLayout(footer)
-
-        self.settings_pages.addWidget(self._settings_scroll(self._settings_ocr_content))
+        self.settings_pages.addWidget(
+            self._settings_scroll(self._settings_ocr_content, [detect_btn])
+        )
 
     def _build_settings_hotkey_page(self) -> None:
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(20, 16, 20, 10)
         layout.setSpacing(10)
 
         layout.addWidget(_page_title("快捷键"))
@@ -1717,22 +1712,16 @@ class MainWindow(QMainWindow):
             "支持浅色 / 深色双主题实时切换，也可点击左侧栏底部的「深 / 浅」按钮一键切换。",
         )
         layout.addWidget(theme_card)
-
         layout.addStretch()
 
-        footer = QHBoxLayout()
-        footer.addStretch()
         save_btn = _primary_button("保存快捷键")
         save_btn.clicked.connect(self.save_settings)
-        footer.addWidget(save_btn)
-        layout.addLayout(footer)
-
-        self.settings_pages.addWidget(self._settings_scroll(content))
+        self.settings_pages.addWidget(self._settings_scroll(content, [save_btn]))
 
     def _build_settings_save_page(self) -> None:
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(20, 16, 20, 10)
         layout.setSpacing(10)
 
         layout.addWidget(_page_title("保存与导出"))
@@ -1750,32 +1739,19 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(save_card)
 
-        export_title = QLabel("支持的导出格式")
-        export_title.setProperty("role", "secondary")
-        layout.addWidget(export_title)
-        exports = [
-            ("Markdown (.md)", "历史记录完整导出，含原文/翻译/解释"),
-            ("Anki CSV (.csv)", "术语本导出，可直接导入 Anki 记忆卡"),
-        ]
-        for fmt, desc in exports:
-            row = QHBoxLayout()
-            fmt_lbl = QLabel(fmt)
-            fmt_lbl.setMinimumWidth(160)
-            desc_lbl = QLabel(desc)
-            desc_lbl.setProperty("role", "muted")
-            row.addWidget(fmt_lbl)
-            row.addWidget(desc_lbl, 1)
-            layout.addLayout(row)
+        export_card = _settings_card(
+            "支持的导出格式",
+            [
+                ("Markdown (.md)", QLabel("历史记录完整导出，含原文/翻译/解释")),
+                ("Anki CSV (.csv)", QLabel("术语本导出，可直接导入 Anki 记忆卡")),
+            ],
+        )
+        layout.addWidget(export_card)
         layout.addStretch()
 
-        footer = QHBoxLayout()
-        footer.addStretch()
         save_btn = _primary_button("保存设置")
         save_btn.clicked.connect(self.save_settings)
-        footer.addWidget(save_btn)
-        layout.addLayout(footer)
-
-        self.settings_pages.addWidget(self._settings_scroll(content))
+        self.settings_pages.addWidget(self._settings_scroll(content, [save_btn]))
 
     def _apply_current_context(self) -> None:
         """Single entry point after any context change: re-resolve settings and refresh UI."""
@@ -1816,8 +1792,9 @@ class MainWindow(QMainWindow):
         ]
         for label, desc, handler in actions:
             row = QHBoxLayout()
-            row.setSpacing(12)
+            row.setSpacing(14)
             button = _ghost_button(label)
+            button.setFixedSize(132, 32)
             button.clicked.connect(handler)
             row.addWidget(button)
             desc_label = QLabel(desc)
@@ -1866,13 +1843,13 @@ class MainWindow(QMainWindow):
         desc_lbl.setWordWrap(True)
         desc_lbl.setProperty("role", "muted")
         about_layout.addWidget(desc_lbl)
+        layout.addWidget(about_card)
+
         update_card = _card()
         update_layout = QVBoxLayout(update_card)
-        update_layout.setContentsMargins(16, 14, 16, 14)
-        update_layout.setSpacing(6)
-        update_title = QLabel("软件更新")
-        update_title.setProperty("role", "secondary")
-        update_layout.addWidget(update_title)
+        update_layout.setContentsMargins(18, 14, 18, 14)
+        update_layout.setSpacing(8)
+        update_layout.addWidget(_card_title("软件更新"))
 
         update_row = QHBoxLayout()
         self.update_status_label = QLabel("启动后自动检查最新稳定版")
@@ -1880,31 +1857,29 @@ class MainWindow(QMainWindow):
         self.update_status_label.setProperty("role", "muted")
         update_row.addWidget(self.update_status_label, 1)
         self.update_check_button = _ghost_button("检查更新")
+        self.update_check_button.setFixedHeight(32)
         self.update_check_button.clicked.connect(lambda: self.check_for_updates(True))
         update_row.addWidget(self.update_check_button)
         update_layout.addLayout(update_row)
-        about_layout.addWidget(update_card)
+        layout.addWidget(update_card)
 
         tech_card = _card()
         tech_layout = QVBoxLayout(tech_card)
-        tech_layout.setContentsMargins(16, 16, 16, 16)
-        tech_title = QLabel("技术栈")
-        tech_title.setProperty("role", "secondary")
-        tech_layout.addWidget(tech_title)
+        tech_layout.setContentsMargins(18, 14, 18, 14)
+        tech_layout.setSpacing(4)
+        tech_layout.addWidget(_card_title("技术栈"))
         techs = [
             "Python 3.11 + PySide6 (Qt for Python)",
-            "RapidOCR (ONNX Runtime)",
-            "OpenAI 兼容 API (Chat Completions)",
-            "SQLite + FTS5 全文搜索",
-            "mss 原生分辨率截图",
-            "pynput 全局热键",
+            "RapidOCR (ONNX Runtime) 本地离线识别",
+            "OpenAI 兼容 API (Chat Completions 流式响应)",
+            "SQLite + FTS5 全文搜索与间隔重复记忆调度",
+            "mss 原生分辨率截图 + pynput 全局热键",
         ]
         for t in techs:
             lbl = QLabel(f"• {t}")
             lbl.setProperty("role", "muted")
             tech_layout.addWidget(lbl)
-        about_layout.addWidget(tech_card)
-        layout.addWidget(about_card)
+        layout.addWidget(tech_card)
         layout.addStretch()
 
         self.settings_pages.addWidget(self._settings_scroll(content))
@@ -1996,7 +1971,7 @@ class MainWindow(QMainWindow):
             status.message,
             f"来源：{status.source or '无'}",
         ]
-        if status.available_languages:
+        if status.available_languages and "支持语言" not in (status.message or ""):
             details.append("支持语言：" + "、".join(status.available_languages))
         self.ocr_status_label.setText("\n".join(details))
 
