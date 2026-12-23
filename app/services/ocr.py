@@ -19,7 +19,7 @@ class OCRStatus:
 class OCRService:
     """Lightweight OCR service backed by RapidOCR (ONNX Runtime)."""
 
-    def __init__(self, **_kwargs) -> None:
+    def __init__(self) -> None:
         self._rapid_ocr = None
 
     def _get_engine(self):

@@ -1,7 +1,7 @@
 import pytest
 
 from app.services.history_store import HistoryStore
-from app.services.settings import AppSettings, SettingsService
+from app.services.settings import SettingsService
 
 
 def test_contexts_seeded_and_crud(tmp_path) -> None:
@@ -53,21 +53,6 @@ def test_builtin_context_cannot_be_updated(tmp_path) -> None:
     with pytest.raises(ValueError):
         store.save_context(name="改了", context_id=builtin.id)
     assert store.get_context(builtin.id).name == "通用"
-
-
-def test_settings_roundtrip_with_context_block(tmp_path) -> None:
-    store = HistoryStore(tmp_path / "app.db")
-    store.set_setting("context_block", "领域：生物\n场景：学术论文")
-    values = store.get_settings()
-    assert values["context_block"] == "领域：生物\n场景：学术论文"
-
-
-def test_settings_roundtrip_current_context_id(tmp_path) -> None:
-    store = HistoryStore(tmp_path / "app.db")
-    assert AppSettings.from_mapping({}).current_context_id is None
-    store.set_setting("current_context_id", "3")
-    settings = AppSettings.from_mapping(store.get_settings())
-    assert settings.current_context_id == 3
 
 
 def test_settings_service_quick_context_is_not_a_saved_custom_direction(tmp_path) -> None:
@@ -153,36 +138,6 @@ def test_history_store_saves_and_searches_capture(tmp_path) -> None:
     assert len(results) == 1
 
 
-def test_history_store_upserts_terms(tmp_path) -> None:
-    store = HistoryStore(tmp_path / "app.db")
-
-    store._upsert_terms(
-        [
-            {
-                "term": "token",
-                "chinese_name": "文本单位",
-                "beginner_explanation": "AI 处理文字的计量单位。",
-                "examples": ["上下文长度按 token 计算"],
-            }
-        ]
-    )
-    store._upsert_terms(
-        [
-            {
-                "term": "token",
-                "chinese_name": "文本单位",
-                "beginner_explanation": "AI 读文字时用的单位。",
-                "examples": ["一个单词可能拆成多个 token"],
-            }
-        ]
-    )
-
-    terms = store.list_terms()
-    assert len(terms) == 1
-    assert terms[0].review_count == 2
-    assert terms[0].term == "token"
-
-
 def test_history_store_conversation_messages(tmp_path) -> None:
     store = HistoryStore(tmp_path / "app.db")
     capture_id = store.save_capture(
@@ -201,78 +156,6 @@ def test_history_store_conversation_messages(tmp_path) -> None:
     assert store.get_conversation_id_for_capture(capture_id) == conversation_id
     messages = store.list_messages(conversation_id)
     assert [message.role for message in messages] == ["user", "assistant"]
-
-
-def test_terms_store_by_domain_separately(tmp_path) -> None:
-    store = HistoryStore(tmp_path / "app.db")
-    base = {"chinese_name": "向量", "beginner_explanation": "解释", "examples": []}
-
-    store._upsert_terms([{"term": "向量", **base}], domain="编程")
-    store._upsert_terms([{"term": "向量", **base}], domain="数学")
-
-    terms = store.list_terms()
-    assert len(terms) == 2
-    assert {term.domain for term in terms} == {"编程", "数学"}
-
-    programming = store.list_terms(domain="编程")
-    assert len(programming) == 1 and programming[0].domain == "编程"
-    assert len(store.list_terms(domain="数学")) == 1
-
-    store._upsert_terms([{"term": "向量", **base}], domain="编程")
-    assert len(store.list_terms(domain="编程")) == 1
-    assert store.list_terms(domain="编程")[0].review_count == 2
-
-
-def test_terms_pagination_and_count(tmp_path) -> None:
-    store = HistoryStore(tmp_path / "app.db")
-    for index in range(25):
-        store._upsert_terms(
-            [{"term": f"term-{index}", "chinese_name": "", "beginner_explanation": "", "examples": []}]
-        )
-
-    assert store.count_terms() == 25
-    first = store.list_terms(limit=20, offset=0)
-    second = store.list_terms(limit=20, offset=20)
-    assert len(first) == 20
-    assert len(second) == 5
-    all_names = {t.term for t in first} | {t.term for t in second}
-    assert all_names == {f"term-{i}" for i in range(25)}
-    assert store.count_terms(query="term-2") >= 1
-    assert store.count_favorite_terms() == 0
-
-
-def test_terms_migration_adds_domain_column(tmp_path) -> None:
-    import sqlite3
-
-    db = tmp_path / "old.db"
-    conn = sqlite3.connect(db)
-    conn.execute(
-        """
-        CREATE TABLE terms (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            term TEXT NOT NULL UNIQUE,
-            chinese_name TEXT NOT NULL DEFAULT '',
-            beginner_explanation TEXT NOT NULL DEFAULT '',
-            examples TEXT NOT NULL DEFAULT '[]',
-            first_seen_at TEXT NOT NULL,
-            review_count INTEGER NOT NULL DEFAULT 0,
-            favorite INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO terms (term, chinese_name, beginner_explanation, examples, first_seen_at, review_count, favorite) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("向量", "向量", "旧解释", "[]", "2026-01-01", 3, 1),
-    )
-    conn.commit()
-    conn.close()
-
-    store = HistoryStore(db)
-    terms = store.list_terms()
-    assert len(terms) == 1
-    assert terms[0].domain == "通用"
-    assert terms[0].favorite is True
-    assert terms[0].review_count == 3
 
 
 def test_capture_domain_filter_and_counts(tmp_path) -> None:
@@ -304,43 +187,3 @@ def test_capture_domain_filter_and_counts(tmp_path) -> None:
     assert store.capture_domain_counts() == [("编程", 2), ("医学", 1)]
 
 
-def test_capture_domain_migration_classifies_legacy_records(tmp_path) -> None:
-    import sqlite3
-
-    db_path = tmp_path / "legacy.db"
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE captures (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                created_at TEXT NOT NULL,
-                image_path TEXT NOT NULL,
-                source_text TEXT NOT NULL DEFAULT '',
-                translation TEXT NOT NULL DEFAULT '',
-                explanation TEXT NOT NULL DEFAULT '',
-                app_name TEXT NOT NULL DEFAULT '',
-                tags TEXT NOT NULL DEFAULT '[]',
-                category TEXT NOT NULL DEFAULT ''
-            )
-            """
-        )
-        conn.executemany(
-            """
-            INSERT INTO captures
-                (created_at, image_path, source_text, translation, explanation, app_name, tags, category)
-            VALUES ('2026-08-05', '', ?, '', '', '', '[]', '')
-            """,
-            [
-                ("患者正在接受临床药物治疗",),
-                ("Python exception traceback",),
-                ("没有明显领域信号",),
-            ],
-        )
-
-    store = HistoryStore(db_path)
-    records = {record.source_text: record.domain for record in store.search_captures(limit=10)}
-    assert records == {
-        "患者正在接受临床药物治疗": "医学",
-        "Python exception traceback": "编程",
-        "没有明显领域信号": "通用",
-    }

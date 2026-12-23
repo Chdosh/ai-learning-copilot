@@ -1,10 +1,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
-
-
-CATEGORIES = ["报错", "AI概念", "Python", "数据库", "网络", "文档", "其他"]
 
 _CATEGORY_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "报错": [
@@ -74,10 +70,3 @@ def auto_categorize(source_text: str, tags: list[str]) -> str:
 
     return max(scores, key=scores.get)  # type: ignore[return-value]
 
-
-def get_all_categories() -> list[str]:
-    return list(CATEGORIES)
-
-
-def is_valid_category(category: str) -> bool:
-    return category in CATEGORIES

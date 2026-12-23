@@ -59,17 +59,19 @@
   - [ ] 启动后台检查、有新版本提示，支持"跳过本版本"
   - [ ] 下载后校验 SHA-256；退出后经 .bat 脚本替换 EXE，失败不破坏旧版本
   - [ ] 国内镜像源（Gitee / GitCode Releases）与下载失败自动切换
-  - [ ] GitHub Actions 自动打包、生成 SHA256SUMS、发布 Release
+  - [x] GitHub Actions 自动打包、生成 SHA256SUMS、发布 Release（`.github/workflows/release.yml` + `scripts/build_release.py` + 契约测试）
 
 ### 体验完善
 
 - [ ] 首次启动引导：配置诊断（OCR 可用性、API 连通性）、更清晰的错误提示
-- [ ] 截图改用 mss 物理像素，修复高 DPI 缩放导致的 OCR 输入模糊
+- [x] 截图改用 mss 物理像素，修复高 DPI 缩放导致的 OCR 输入模糊（`screenshot_worker._selection_to_physical` + `tests/test_screenshot_service.py`）
 
 ### 后续
 
 - [ ] embedding 语义搜索与历史知识关联（仅在个人知识库 P3 且结构化检索不足时启动）
 - [ ] Windows 安装器、代码签名
 - [ ] 接入 Windows 系统 OCR（OCRProvider 边界已预留）
-- [ ] macOS / Linux 适配
+- [x] macOS 开发可跑：辅助功能 / 屏幕录制权限检测与引导、选区遮罩按实测原点换算（`scripts/verify_overlay.py` 可复测）
+- [ ] macOS / Linux 可分发版本（`.app`、签名公证、更新方案）
+- [ ] macOS 遮罩覆盖菜单栏：实测 `::tk::unsupported::MacWindowStyle style <win> plain none` 能让画布铺满 (0,0,1280,832) 并去掉标题栏条，但同参数在另一次运行里只得到 200×228 的窗口，行为不稳定，未采用。需要有屏幕录制权限的机器上做视觉验证后再决定；当前按画布实测原点换算，选区正确但顶部约 57px 选不到
 - [ ] 体验稳定后评估 Tauri + React 重写

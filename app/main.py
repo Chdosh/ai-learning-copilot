@@ -9,7 +9,7 @@ def main() -> int:
 
         return screenshot_worker_main(sys.argv[2:])
 
-    from PySide6.QtCore import QLockFile
+    from PySide6.QtCore import QLockFile, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from app.paths import DATA_DIR, ensure_app_dirs
@@ -28,6 +28,8 @@ def main() -> int:
 
     window = MainWindow()
     window.show()
+    # 首次启动检查只在真实入口触发，避免测试实例化窗口时弹出模态框
+    QTimer.singleShot(600, window.show_startup_diagnostics)
     try:
         return app.exec()
     finally:

@@ -11,10 +11,6 @@ from app.services.prompt_builder import SYSTEM_PROMPT, build_followup_prompt, bu
 from app.services.settings import AppSettings
 
 
-SUMMARY_SYSTEM_PROMPT = """你是一个文本压缩助手。把用户提供的原文压缩成"背景要点"，作为解释助手理解领域的锚点。
-要求：中文输出；保留关键术语、专业名词、方法或核心结论；不要评价原文，不要复述原文结构，不要输出 Markdown。"""
-
-
 class AIClientError(RuntimeError):
     pass
 
@@ -35,7 +31,6 @@ class AIResult:
     terms: list[TermExplanation] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     learning_tip: str = ""
-    raw_response: dict[str, Any] = field(default_factory=dict)
 
 
 class AIClient:
@@ -43,33 +38,26 @@ class AIClient:
         self.settings = settings
         self.timeout_seconds = timeout_seconds
 
-    def explain_text(self, source_text: str, mode: str = "default") -> AIResult:
-        if not source_text.strip():
-            raise AIClientError("没有可解释的 OCR 文本。")
+    def check_connection(self) -> None:
+        """Send one minimal non-streaming request to verify key / base URL / model."""
         if not self.settings.api_key.strip():
             raise AIClientError("未配置 API Key。请在设置页或 OPENAI_API_KEY 环境变量中填写。")
+        payload: dict[str, Any] = {
+            "model": self.settings.model,
+            "messages": [{"role": "user", "content": "Hello world"}],
+            "temperature": 0.2,
+        }
+        self._disable_deepseek_thinking(payload)
+        self._extract_content(self._post_chat(payload))
 
-        payload = self._build_payload(source_text=source_text, mode=mode, include_response_format=True)
-        try:
-            response = self._post_chat(payload)
-        except AIClientError as exc:
-            if "response_format" not in str(exc):
-                raise
-            payload = self._build_payload(source_text=source_text, mode=mode, include_response_format=False)
-            response = self._post_chat(payload)
-
-        content = self._extract_content(response)
-        parsed = parse_json_object(content)
-        return parse_ai_result(parsed, raw_response=response)
-
-    def stream_explain(self, source_text: str, mode: str = "default") -> Generator[str, None, None]:
+    def stream_explain(self, source_text: str) -> Generator[str, None, None]:
         """Stream the structured JSON response as raw text deltas."""
         if not source_text.strip():
             raise AIClientError("没有可解释的 OCR 文本。")
         if not self.settings.api_key.strip():
             raise AIClientError("未配置 API Key。请在设置页或 OPENAI_API_KEY 环境变量中填写。")
 
-        payload = self._build_payload(source_text=source_text, mode=mode, include_response_format=False)
+        payload = self._build_payload(source_text=source_text)
         payload["stream"] = True
         yield from self._stream_request(payload)
 
@@ -78,7 +66,6 @@ class AIClient:
         source_text: str,
         question: str,
         history: list[dict[str, str]] | None = None,
-        mode: str = "custom",
     ) -> Generator[str, None, None]:
         """Stream a follow-up answer as raw text deltas."""
         if not source_text.strip():
@@ -92,7 +79,6 @@ class AIClient:
             source_text=source_text,
             question=question,
             history=history,
-            mode=mode,
         )
         yield from self._stream_request(payload)
 
@@ -101,7 +87,6 @@ class AIClient:
         source_text: str,
         question: str,
         history: list[dict[str, str]] | None = None,
-        mode: str = "custom",
     ) -> dict[str, Any]:
         payload = {
             "model": self.settings.model,
@@ -113,7 +98,6 @@ class AIClient:
                         source_text=source_text,
                         question=question,
                         history=history,
-                        mode=mode,
                         context_block=self.settings.context_block,
                     ),
                 },
@@ -159,7 +143,7 @@ class AIClient:
         except urllib.error.URLError as exc:
             raise AIClientError(f"无法连接 AI API: {exc.reason}") from exc
 
-    def _build_payload(self, source_text: str, mode: str, include_response_format: bool) -> dict[str, Any]:
+    def _build_payload(self, source_text: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.settings.model,
             "messages": [
@@ -168,52 +152,14 @@ class AIClient:
                     "role": "user",
                     "content": build_user_prompt(
                         source_text,
-                        mode=mode,
                         context_block=self.settings.context_block,
                     ),
                 },
             ],
             "temperature": 0.2,
         }
-        if include_response_format:
-            payload["response_format"] = {"type": "json_object"}
         self._disable_deepseek_thinking(payload)
         return payload
-
-    def generate_summary(self, source_text: str, max_chars: int = 400) -> str:
-        """Compress pasted text into a background-summary anchor (best effort).
-
-        Returns an empty string on any failure so the caller can fall back to
-        keyword-based suggestions instead of blocking context creation.
-        """
-        if not source_text.strip():
-            return ""
-        if not self.settings.api_key.strip():
-            return ""
-        payload = {
-            "model": self.settings.model,
-            "messages": [
-                {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": f"请把下面的内容压缩成背景要点（约 {max_chars} 字以内），保留关键术语。\n\n{source_text.strip()}",
-                },
-            ],
-            "temperature": 0.2,
-        }
-        self._disable_deepseek_thinking(payload)
-        try:
-            response = self._post_chat(payload)
-        except AIClientError:
-            return ""
-        content = self._extract_content(response).strip()
-        if "```" in content:
-            content = re.sub(
-                r"^```(?:text)?\s*|\s*```$", "", content, flags=re.MULTILINE
-            ).strip()
-        if len(content) > max_chars * 3:
-            return content[:max_chars]
-        return content
 
     def _disable_deepseek_thinking(self, payload: dict[str, Any]) -> None:
         base_url = self.settings.base_url.casefold()
@@ -380,7 +326,7 @@ def _extract_partial_json_string(content: str, key: str) -> str | None:
     return "".join(output)
 
 
-def parse_ai_result(value: dict[str, Any], raw_response: dict[str, Any] | None = None) -> AIResult:
+def parse_ai_result(value: dict[str, Any]) -> AIResult:
     terms: list[TermExplanation] = []
     raw_terms = value.get("terms")
     if not isinstance(raw_terms, list):
@@ -417,5 +363,4 @@ def parse_ai_result(value: dict[str, Any], raw_response: dict[str, Any] | None =
         terms=[term for term in terms if term.term],
         tags=[str(tag).strip() for tag in tags if str(tag).strip()],
         learning_tip=compact_line_breaks(str(value.get("learning_tip") or "")),
-        raw_response=raw_response or {},
     )

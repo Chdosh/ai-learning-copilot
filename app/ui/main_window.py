@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QThread, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QThread, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -39,8 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import VERSION_LABEL, __version__
-from app.paths import DATA_DIR, DB_PATH, PROJECT_DIR, SCREENSHOTS_DIR, ensure_app_dirs
-from app.services.categorizer import get_all_categories
+from app.paths import DATA_DIR, DB_PATH, PROJECT_DIR, ensure_app_dirs
 from app.services.history_store import CaptureRecord, HistoryStore, TermRecord
 from app.services.knowledge_base import (
     KnowledgeBase,
@@ -51,12 +50,25 @@ from app.services.knowledge_base import (
 from app.services.ocr import OCRService
 from app.services.screenshot import ScreenshotError, take_screenshots
 from app.services.hotkey import HotkeyManager
+from app.services.diagnostics import (
+    DiagnosticItem,
+    format_report,
+    pending_items,
+    permission_items,
+    run_diagnostics,
+)
+from app.services.mac_permissions import (
+    SCREEN_RECORDING,
+    accessibility_granted,
+    is_macos,
+    open_privacy_settings,
+    screen_recording_granted,
+)
 from app.services.settings import AppSettings, SettingsService
 from app.services.update import DownloadedUpdate, UpdateError, UpdateInfo, launch_update
 from app.ui.learning_page import LearningPage
 from app.ui.overview import OverviewPage
 from app.ui.result_window import ResultWindow
-from app.ui.review import ReviewDialog
 from app.ui.statistics_widgets import ActivityHeatmap, CategoryDonut, learning_streak
 from app.ui.theme import (
     APP_STYLE,
@@ -83,7 +95,6 @@ from app.ui.theme import (
     TEXT,
     TEXT_SECONDARY,
     apply_primary_button_style,
-    button_qss,
     card_qss,
     ensure_label_backgrounds_transparent,
     nav_qss,
@@ -172,8 +183,9 @@ class MainWindow(QMainWindow):
         self._terms_total = 0
         self._terms_pages = 1
         self._last_payload: dict = {}
-        self._active_history_filter: str = "全部"
         self.ui_font_size = 11
+        self._hotkey_error = ""
+        self._ocr_status = None
 
         self.result_window = ResultWindow(font_size=self.settings.result_font_size)
         self.result_window.request_followup.connect(self.ask_followup)
@@ -205,8 +217,40 @@ class MainWindow(QMainWindow):
         if getattr(sys, "frozen", False):
             QTimer.singleShot(1800, lambda: self.check_for_updates(False))
 
+    def _permission_diagnostics(self) -> list[DiagnosticItem]:
+        if not is_macos():
+            return []
+        return permission_items(
+            accessibility_granted(), screen_recording_granted()
+        )
+
+    def _capture_permission_granted(self) -> bool:
+        """macOS 未授予屏幕录制时拦住截图，避免抓到壁纸后白跑一次 AI 请求。"""
+        if not is_macos():
+            return True
+        if screen_recording_granted() is not False:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("需要屏幕录制权限")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("截图需要 macOS 的“屏幕录制”权限。")
+        box.setInformativeText(
+            "未授权时只能截到桌面壁纸，OCR 识别不到任何文字。\n"
+            "在“系统设置 → 隐私与安全性 → 屏幕录制”中开启后，需要重启应用。"
+        )
+        open_button = box.addButton(
+            "打开系统设置", QMessageBox.ButtonRole.AcceptRole
+        )
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is open_button:
+            open_privacy_settings(SCREEN_RECORDING)
+        return False
+
     def start_capture(self) -> None:
         if self._capturing:
+            return
+        if not self._capture_permission_granted():
             return
         self._capturing = True
         self._was_visible_before_capture = self.isVisible()
@@ -428,11 +472,6 @@ class MainWindow(QMainWindow):
         self.terms_next_button.setEnabled(self._terms_page < self._terms_pages - 1)
         self._update_terms_hscroll_buttons()
         self._sync_terms_domain_control()
-        if hasattr(self, "sidebar_stats_value"):
-            fav_count = self.history_store.count_favorite_terms()
-            self.sidebar_stats_value.setText(
-                f"截图 {len(self._history_records)} · 术语 {self._terms_total} · 收藏 {fav_count}"
-            )
 
     def _query_term_page(
         self,
@@ -577,6 +616,7 @@ class MainWindow(QMainWindow):
             show_float_bar=self.show_float_bar_checkbox.isChecked(),
             context_block=self.settings.context_block,
             current_context_id=self.settings.current_context_id,
+            result_font_size=self.settings.result_font_size,
             bar_x=self.settings.bar_x,
             bar_y=self.settings.bar_y,
             bar_w=self.settings.bar_w,
@@ -1510,10 +1550,13 @@ class MainWindow(QMainWindow):
 
         self._settings_ai_footer = QHBoxLayout()
         self._settings_ai_footer.addStretch()
+        diagnose_btn = _ghost_button("配置诊断")
+        diagnose_btn.clicked.connect(self._run_diagnostics)
         test_btn = _ghost_button("测试连接")
         test_btn.clicked.connect(self._test_ai_connection)
         save_btn = _primary_button("保存设置")
         save_btn.clicked.connect(self.save_settings)
+        self._settings_ai_footer.addWidget(diagnose_btn)
         self._settings_ai_footer.addWidget(test_btn)
         self._settings_ai_footer.addWidget(save_btn)
         layout.addLayout(self._settings_ai_footer)
@@ -1656,7 +1699,6 @@ class MainWindow(QMainWindow):
         """Single entry point after any context change: re-resolve settings and refresh UI."""
         self.settings = self.settings_service.load()
         self.workbench_page.refresh_directions()
-        self.overview_page.refresh_direction_label()
         self.learning_page.refresh()
         self.refresh_terms()
         self.status_label.setText(f"当前学习方向：{self._current_context_name()}")
@@ -1794,17 +1836,76 @@ class MainWindow(QMainWindow):
         )
         try:
             client = AIClient(test_settings)
-            client.explain_text("Hello world")
+            client.check_connection()
             QMessageBox.information(self, "连接成功", "AI 接口连接正常！")
         except AIClientError as exc:
             QMessageBox.warning(self, "连接失败", str(exc))
         except Exception as exc:
             QMessageBox.warning(self, "连接失败", f"未知错误: {exc}")
 
+    def _current_diagnostics(self) -> list[DiagnosticItem]:
+        settings = AppSettings(
+            api_key=self.api_key_input.text().strip(),
+            base_url=self.base_url_input.text().strip(),
+            model=self.model_input.text().strip(),
+            hotkey=self.settings.hotkey,
+        )
+        return run_diagnostics(
+            settings,
+            ocr_status=self._ocr_status,
+            hotkey_error=self._hotkey_error,
+        ) + self._permission_diagnostics()
+
+    def _on_hotkey_failed(self, message: str) -> None:
+        self._hotkey_error = message
+        self.status_label.setText(message)
+
+    def _open_ai_settings(self) -> None:
+        self._switch_page(self.pages.count() - 1)
+        self._switch_settings_page(0)
+
+    def show_startup_diagnostics(self) -> None:
+        items = run_diagnostics(
+            self.settings,
+            ocr_status=self._ocr_status,
+            hotkey_error=self._hotkey_error,
+        ) + self._permission_diagnostics()
+        pending = pending_items(items)
+        if not pending:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("使用前检查")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("还有配置没有完成，截图解释可能失败。")
+        box.setInformativeText(format_report(pending))
+        go_button = box.addButton("去设置", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("稍后", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is go_button:
+            self._open_ai_settings()
+
+    def _run_diagnostics(self) -> None:
+        items = self._current_diagnostics()
+        pending = pending_items(items)
+        box = QMessageBox(self)
+        box.setWindowTitle("配置诊断")
+        if pending:
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setText(f"有 {len(pending)} 项需要处理。")
+            box.setInformativeText(format_report(items))
+        else:
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText("本地配置检查全部通过。")
+            box.setInformativeText(
+                format_report(items) + "\n\n接口连通性请用“测试连接”验证。"
+            )
+        box.exec()
+
     def refresh_ocr_status(self) -> None:
         if not hasattr(self, "ocr_status_label"):
             return
         status = self.ocr_service.check_status()
+        self._ocr_status = status
         if status.ok:
             self.ocr_status_label.setStyleSheet(f"color: {SUCCESS}; ")
         else:
@@ -1861,7 +1962,12 @@ class MainWindow(QMainWindow):
             self.hotkey_manager.stop()
         self.hotkey_manager = HotkeyManager(self.settings.hotkey)
         self.hotkey_manager.hotkey_pressed.connect(self.start_capture)
-        self.hotkey_manager.failed.connect(self.status_label.setText)
+        self.hotkey_manager.failed.connect(self._on_hotkey_failed)
+        if accessibility_granted() is False:
+            self._on_hotkey_failed(
+                "全局快捷键需要 macOS“辅助功能”权限，授权后重启应用生效。"
+            )
+            return
         self.hotkey_manager.start()
 
     def _on_screenshot_captured(self, image_path: str) -> None:
@@ -2004,12 +2110,6 @@ class MainWindow(QMainWindow):
         self._switch_page(0)
         self.overview_page.select_capture(capture_id)
 
-    def _open_review(self) -> None:
-        dialog = ReviewDialog(self.knowledge_base, self)
-        dialog.exec()
-        self.refresh_terms()
-        self._refresh_sidebar_stats()
-
     def _delete_selected_term(self) -> None:
         row = self.terms_table.currentRow()
         if row < 0 or row >= len(self._terms_records):
@@ -2027,31 +2127,6 @@ class MainWindow(QMainWindow):
         self.refresh_terms()
         self.status_label.setText("术语已删除。")
 
-    def _add_manual_term(self) -> None:
-        term, ok = QInputDialog.getText(self, "新增术语", "术语")
-        if not ok or not term.strip():
-            return
-        chinese_name, ok = QInputDialog.getText(self, "新增术语", "中文名")
-        if not ok:
-            return
-        explanation, ok = QInputDialog.getMultiLineText(self, "新增术语", "小白解释")
-        if not ok:
-            return
-        examples_text, ok = QInputDialog.getText(self, "新增术语", "例子（多个例子用；分隔）")
-        if not ok:
-            return
-        examples = [item.strip() for item in examples_text.split("；") if item.strip()]
-        self.knowledge_base.save_term(
-            SaveTermCommand(
-                term=term,
-                chinese_name=chinese_name,
-                beginner_explanation=explanation,
-                examples=examples,
-                domain="通用",
-            )
-        )
-        self.refresh_terms()
-        self.status_label.setText("术语已新增。")
 
     def _edit_selected_term(self) -> None:
         row = self.terms_table.currentRow()

@@ -3,7 +3,6 @@ from app.services.context_detector import (
     detect_domain,
     detect_scene,
     extract_keywords,
-    suggest_context,
 )
 
 
@@ -42,12 +41,6 @@ def test_detect_scene_error():
     assert detect_scene(text) == "报错信息"
 
 
-def test_detect_returns_both():
-    result = detect("细胞基因编辑实验摘要，参考文献与方法。")
-    assert result["domain"] == "生物"
-    assert result["scene"] == "学术论文"
-
-
 def test_extract_keywords_english():
     words = extract_keywords(
         "CRISPR Cas9 gene editing in cells requires guide RNA and the Cas9 protein",
@@ -58,27 +51,3 @@ def test_extract_keywords_english():
     assert "the" not in words
 
 
-def test_extract_keywords_empty_and_short():
-    assert extract_keywords("") == []
-    assert extract_keywords("a b c") == []
-
-
-def test_suggest_context_long_text_with_signal():
-    text = (
-        "本研究摘要：我们利用 CRISPR 对细胞进行了基因编辑实验，"
-        "分析了 DNA 序列突变与蛋白质表达之间的关系，结果与结论见正文，参考文献见附录。" * 3
-    )
-    suggestion = suggest_context(text)
-    assert suggestion["domain"] == "生物"
-    assert suggestion["scene"] == "学术论文"
-    assert suggestion["keywords"]
-    assert suggestion["recommended"] is True
-
-
-def test_suggest_context_short_text_not_recommended():
-    suggestion = suggest_context("hello world")
-    assert suggestion["recommended"] is False
-
-    long_generic = "这是一段很长但没有领域信号的中文普通叙述。" * 5
-    suggestion = suggest_context(long_generic)
-    assert suggestion["recommended"] is False

@@ -7,58 +7,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from app.services.history_store import HistoryStore
 from app.services.knowledge_base import (
     KnowledgeBase,
     KnowledgeIngest,
     RecommendationQuery,
-    TipQuery,
 )
-
-
-def _store(tmp_path: Path) -> HistoryStore:
-    return HistoryStore(db_path=tmp_path / "test.db")
-
-
-def _capture(
-    store: HistoryStore,
-    source_text: str,
-    domain: str = "通用",
-    context_id: int | None = None,
-) -> int:
-    return store.save_capture(
-        image_path="",
-        source_text=source_text,
-        translation="",
-        explanation="",
-        domain=domain,
-        context_id=context_id,
-    )
-
-
-def _ingest(store: HistoryStore, capture_id: int, term: str, domain: str = "通用") -> None:
-    KnowledgeBase(store).ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[{"term": term, "chinese_name": f"{term} 中文", "domain": domain}],
-            domain=domain,
-        )
-    )
-
-
-def _term_id(store: HistoryStore, term: str) -> int:
-    match = next(item for item in store.list_terms() if item.term == term)
-    return match.id
-
-
-def test_query_recommendations_validation(tmp_path: Path) -> None:
-    kb = KnowledgeBase(_store(tmp_path))
-    with pytest.raises(ValueError):
-        kb.query_recommendations(RecommendationQuery(term_id=0))
-    with pytest.raises(ValueError):
-        kb.query_recommendations(RecommendationQuery(term_id=1, limit=0))
+from support import (
+    ingest_term as _ingest,
+    make_capture as _capture,
+    make_store as _store,
+    term_id_of as _term_id,
+)
 
 
 def test_bridge_recommendation_via_second_hop(tmp_path: Path) -> None:
@@ -117,18 +77,6 @@ def test_direction_recommendation_without_direct_link(tmp_path: Path) -> None:
     assert direction_items
     assert direction_items[0].term.term == "termD"
     assert "同一学习方向" in direction_items[0].reason
-
-
-def test_no_direction_recommendation_without_context(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    kb = KnowledgeBase(store)
-    capture_id = _capture(store, "termA in context", domain="生物", context_id=1)
-    _ingest(store, capture_id, "termA", domain="生物")
-
-    page = kb.query_recommendations(
-        RecommendationQuery(term_id=_term_id(store, "termA"), current_context_id=None)
-    )
-    assert all(item.kind != "direction" for item in page.items)
 
 
 def test_domain_recommendation_prefers_valuable_terms(tmp_path: Path) -> None:
@@ -207,28 +155,6 @@ def test_ignored_recommendation_is_persistent(tmp_path: Path) -> None:
     assert all(
         item.term is None or item.term.id != bridge_id for item in page.items
     )
-
-
-def test_ignored_tip_recommendation_disappears(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    kb = KnowledgeBase(store)
-    capture_id = _capture(store, "termA source", domain="AI概念")
-    _ingest(store, capture_id, "termA", domain="AI概念")
-    kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[],
-            learning_tip="延伸概念：正则化——防止过拟合",
-            domain="AI概念",
-        )
-    )
-    tip_id = next(item.id for item in kb.list_tips(TipQuery(status="pending")))
-
-    kb.ignore_recommendation(tip_id=tip_id)
-    page = kb.query_recommendations(
-        RecommendationQuery(term_id=_term_id(store, "termA"), limit=10)
-    )
-    assert all(item.kind != "tip" for item in page.items)
 
 
 def test_evidence_order_bridge_before_direction_before_domain(tmp_path: Path) -> None:

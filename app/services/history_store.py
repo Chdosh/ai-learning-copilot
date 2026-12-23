@@ -199,17 +199,6 @@ class HistoryStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS capture_embeddings (
-                    capture_id INTEGER PRIMARY KEY,
-                    embedding BLOB NOT NULL,
-                    model TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY(capture_id) REFERENCES captures(id) ON DELETE CASCADE
-                )
-                """
-            )
-            conn.execute(
-                """
                 CREATE TABLE IF NOT EXISTS term_captures (
                     term_id INTEGER NOT NULL,
                     capture_id INTEGER NOT NULL,
@@ -606,13 +595,17 @@ class HistoryStore:
             row = conn.execute("SELECT * FROM captures WHERE id = ?", (capture_id,)).fetchone()
         return _capture_from_row(row) if row else None
 
-    def _upsert_terms(
+    def _ingest_terms(
         self,
         terms: list[dict[str, Any]],
         domain: str = "通用",
         capture_id: int | None = None,
-    ) -> list[int]:
-        """Upsert AI-extracted terms with a quality-first merge strategy.
+    ) -> tuple[list[int], int]:
+        """Knowledge ingest core; returns ``(term_ids, new_source_links)``.
+
+        Internal seam used by :class:`app.services.knowledge_base.KnowledgeBase`.
+
+        Merge semantics:
 
         - Pure stopwords are skipped (never meaningful terms).
         - Difficulty is classified locally (rule-based, zero API cost).
@@ -623,20 +616,6 @@ class HistoryStore:
           without a capture the legacy per-call counting is kept.
         - When ``capture_id`` is given, the term↔capture backlink is written
           so each term keeps its origin context.
-        """
-        ids, _ = self._ingest_terms(terms, domain=domain, capture_id=capture_id)
-        return ids
-
-    def _ingest_terms(
-        self,
-        terms: list[dict[str, Any]],
-        domain: str = "通用",
-        capture_id: int | None = None,
-    ) -> tuple[list[int], int]:
-        """Shared knowledge ingest core; returns ``(term_ids, new_source_links)``.
-
-        Internal seam used by :class:`app.services.knowledge_base.KnowledgeBase`;
-        see ``_upsert_terms`` for the merge semantics.
         """
         if not terms:
             return [], 0
@@ -808,14 +787,6 @@ class HistoryStore:
             conn.execute("DELETE FROM term_captures WHERE term_id = ?", (term_id,))
             conn.execute("DELETE FROM terms WHERE id = ?", (term_id,))
 
-    def _toggle_term_favorite(self, term_id: int) -> bool:
-        """Flip favorite; favoriting schedules the term into the review queue."""
-        row = self.get_term(term_id)
-        if row is None:
-            return False
-        self._set_term_favorite(term_id, not row.favorite)
-        return not row.favorite
-
     def _set_term_favorite(self, term_id: int, favorite: bool) -> None:
         """Set favorite explicitly; the single write point for favorite semantics."""
         now = datetime.now().isoformat(timespec="seconds")
@@ -935,28 +906,6 @@ class HistoryStore:
             ).fetchall()
         return [_capture_from_row(row) for row in rows]
 
-    def _save_learning_tip(
-        self,
-        capture_id: int,
-        content: str,
-        tip_type: str = "followup",
-        domain: str = "",
-        context_id: int | None = None,
-    ) -> int:
-        content = (content or "").strip()
-        if not content:
-            return 0
-        created_at = datetime.now().isoformat(timespec="seconds")
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO learning_tips(capture_id, context_id, domain, content, tip_type, status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'pending', ?)
-                """,
-                (capture_id, context_id, domain or "", content, tip_type or "followup", created_at),
-            )
-            return int(cursor.lastrowid or 0)
-
     def _save_tip_if_absent(
         self,
         capture_id: int,
@@ -1036,14 +985,6 @@ class HistoryStore:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM learning_tips WHERE id = ?", (tip_id,)).fetchone()
         return _tip_from_row(row) if row else None
-
-    def _count_learning_tips(self, status: str = "pending") -> int:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM learning_tips WHERE status = ?",
-                (status,),
-            ).fetchone()
-        return int(row[0]) if row else 0
 
     def delete_capture(self, capture_id: int) -> None:
         with self._connect() as conn:
@@ -1688,29 +1629,6 @@ class HistoryStore:
             "avg_explanation_length": round(avg_explanation_length) if avg_explanation_length else 0,
             "last_capture_at": last_capture_at,
         }
-
-    def save_embedding(self, capture_id: int, embedding: bytes, model: str = "") -> None:
-        created_at = datetime.now().isoformat(timespec="seconds")
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO capture_embeddings(capture_id, embedding, model, created_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(capture_id) DO UPDATE SET
-                    embedding = excluded.embedding,
-                    model = excluded.model,
-                    created_at = excluded.created_at
-                """,
-                (capture_id, embedding, model, created_at),
-            )
-
-    def get_embedding(self, capture_id: int) -> bytes | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT embedding FROM capture_embeddings WHERE capture_id = ?",
-                (capture_id,),
-            ).fetchone()
-        return bytes(row[0]) if row else None
 
     def get_settings(self) -> dict[str, str]:
         with self._connect() as conn:

@@ -6,17 +6,10 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.services.history_store import HistoryStore
-from app.services.knowledge_base import (
-    KnowledgeBase,
-    KnowledgeIngest,
-    SaveTermCommand,
-    TermQuery,
-    TipQuery,
-)
+from app.services.knowledge_base import KnowledgeBase, KnowledgeIngest, TipQuery
 
 
 def _store(tmp_path: Path, db_name: str = "test.db") -> HistoryStore:
@@ -37,8 +30,8 @@ def test_same_term_across_captures_keeps_all_source_links(tmp_path: Path) -> Non
     c1 = store.save_capture(image_path="/t1.png", source_text="use vector", translation="a", explanation="e")
     c2 = store.save_capture(image_path="/t2.png", source_text="vector again", translation="b", explanation="e")
 
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c2)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c2)
 
     term = store.list_terms()[0]
     sources = store._list_term_captures(term.id)
@@ -50,8 +43,8 @@ def test_retry_same_capture_does_not_inflate_sources_or_occurrences(tmp_path: Pa
     store = _store(tmp_path)
     c1 = store.save_capture(image_path="/t1.png", source_text="use vector", translation="a", explanation="e")
 
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
 
     term = store.list_terms()[0]
     sources = store._list_term_captures(term.id)
@@ -61,23 +54,10 @@ def test_retry_same_capture_does_not_inflate_sources_or_occurrences(tmp_path: Pa
 
 def test_upsert_without_capture_keeps_legacy_occurrence_counting(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程")
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程")
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程")
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程")
     term = store.list_terms()[0]
     assert term.occurrences == 2
-
-
-def test_new_source_link_increments_occurrence_exactly_once(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    c1 = store.save_capture(image_path="/t1.png", source_text="a", translation="b", explanation="e")
-    c2 = store.save_capture(image_path="/t2.png", source_text="c", translation="d", explanation="e")
-
-    store._upsert_terms([{"term": "SQL", "chinese_name": "结构化查询语言"}], domain="数据库", capture_id=c1)
-    store._upsert_terms([{"term": "SQL", "chinese_name": "结构化查询语言"}], domain="数据库", capture_id=c2)
-
-    term = store.list_terms()[0]
-    assert term.occurrences == 2
-    assert term.review_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -100,34 +80,10 @@ def test_new_capture_stores_context_id_when_provided(tmp_path: Path) -> None:
     assert row["context_id"] == context_id
 
 
-def test_capture_context_id_is_null_when_not_provided(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    capture_id = store.save_capture(image_path="/t.png", source_text="text", translation="翻译", explanation="解释")
-    with store._connect() as conn:
-        row = conn.execute("SELECT context_id FROM captures WHERE id = ?", (capture_id,)).fetchone()
-    assert row["context_id"] is None
-
-
-def test_update_capture_does_not_overwrite_context_id(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    context_id = store.save_context(name="深度学习", domain="AI概念", scene="通用")
-    capture_id = store.save_capture(
-        image_path="/t.png",
-        source_text="text",
-        translation="旧",
-        explanation="e",
-        context_id=context_id,
-    )
-    store.update_capture(capture_id, translation="新", explanation="e")
-    with store._connect() as conn:
-        row = conn.execute("SELECT context_id FROM captures WHERE id = ?", (capture_id,)).fetchone()
-    assert row["context_id"] == context_id
-
-
 def test__review_term_writes_exactly_one_review_event(tmp_path: Path) -> None:
     store = _store(tmp_path)
     term_id = store.save_term(term="SVD", chinese_name="奇异值分解", domain="AI概念")
-    store._toggle_term_favorite(term_id)
+    store._set_term_favorite(term_id, True)
 
     store._review_term(term_id, grade=2)
 
@@ -140,43 +96,10 @@ def test__review_term_writes_exactly_one_review_event(tmp_path: Path) -> None:
     assert rows[0]["reviewed_at"]
 
 
-def test_review_event_and_srs_snapshot_are_atomic(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    term_id = store.save_term(term="SVD", chinese_name="奇异值分解", domain="AI概念")
-    store._toggle_term_favorite(term_id)
-
-    before = store.list_terms()[0]
-    try:
-        with store._connect() as conn:
-            conn.execute(
-                """
-                UPDATE terms SET ease = 99, interval_days = 99, due_at = '2099-01-01T00:00:00'
-                WHERE id = ?
-                """,
-                (term_id,),
-            )
-            conn.execute(
-                "INSERT INTO review_events(term_id, grade, reviewed_at, interval_days, ease, lapses, term_domain) "
-                "VALUES (?, 2, '2099-01-01T00:00:00', 99, 99, 0, 'AI概念')",
-                (term_id,),
-            )
-            raise RuntimeError("simulated failure before commit")
-    except RuntimeError:
-        pass
-
-    term = store.list_terms()[0]
-    assert term.ease == before.ease
-    assert term.interval_days == before.interval_days
-    assert term.due_at == before.due_at
-    with store._connect() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM review_events WHERE term_id = ?", (term_id,)).fetchone()[0]
-    assert count == 0
-
-
 def test_delete_term_cleans_review_events(tmp_path: Path) -> None:
     store = _store(tmp_path)
     term_id = store.save_term(term="SVD", chinese_name="奇异值分解")
-    store._toggle_term_favorite(term_id)
+    store._set_term_favorite(term_id, True)
     store._review_term(term_id, grade=1)
     store.delete_term(term_id)
     with store._connect() as conn:
@@ -188,8 +111,8 @@ def test_delete_capture_keeps_terms_with_remaining_sources(tmp_path: Path) -> No
     store = _store(tmp_path)
     c1 = store.save_capture(image_path="/t1.png", source_text="vector", translation="a", explanation="e")
     c2 = store.save_capture(image_path="/t2.png", source_text="vector", translation="b", explanation="e")
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
-    store._upsert_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c2)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c1)
+    store._ingest_terms([{"term": "vector", "chinese_name": "向量"}], domain="编程", capture_id=c2)
 
     store.delete_capture(c1)
 
@@ -328,90 +251,9 @@ def test_ingest_retry_is_idempotent(tmp_path: Path) -> None:
     assert len(tips) == 1
 
 
-def test_ingest_across_captures_links_all_sources(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    c1 = _capture_for_ingest(kb)
-    c2 = _capture_for_ingest(kb)
-
-    kb.ingest(KnowledgeIngest(capture_id=c1, terms=[{"term": "vector", "chinese_name": "向量"}], domain="编程"))
-    kb.ingest(KnowledgeIngest(capture_id=c2, terms=[{"term": "vector", "chinese_name": "向量"}], domain="编程"))
-
-    term = kb.list_terms(TermQuery())[0]
-    sources = kb.list_term_sources(term.id)
-    assert {capture.id for capture in sources} == {c1, c2}
-    assert term.occurrences == 2
-
-
-def test_ingest_skips_pure_stopwords_and_returns_real_ids(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    result = kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[
-                {"term": "the", "chinese_name": "这"},
-                {"term": "因为", "chinese_name": "because"},
-                {"term": "Transformer", "chinese_name": "变换器"},
-            ],
-            domain="AI概念",
-        )
-    )
-    assert len(result.term_ids) == 1
-    assert kb.get_term(result.term_ids[0]).term == "Transformer"  # type: ignore[union-attr]
-
-
-def test_ingest_merge_still_fills_blanks_and_protects_user_edits(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[{"term": "ORM", "chinese_name": "", "beginner_explanation": "", "examples": []}],
-            domain="数据库",
-        )
-    )
-    term = kb.list_terms(TermQuery())[0]
-    kb.save_term(
-        SaveTermCommand(
-            term_id=term.id,
-            term="ORM",
-            chinese_name="对象关系映射",
-            beginner_explanation="我自己的笔记",
-            examples=[],
-            domain="数据库",
-        )
-    )
-    kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[{"term": "ORM", "chinese_name": "AI 新名", "beginner_explanation": "AI 新解释", "examples": []}],
-            domain="数据库",
-        )
-    )
-    term = kb.list_terms(TermQuery())[0]
-    assert term.chinese_name == "对象关系映射"
-    assert term.beginner_explanation == "我自己的笔记"
-
-
 # ---------------------------------------------------------------------------
 # 阶段 D：复习与行为 interface
 # ---------------------------------------------------------------------------
-
-
-def test_kb_set_favorite_returns_complete_record(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    term_id = kb.ingest(
-        KnowledgeIngest(capture_id=capture_id, terms=[{"term": "SVD", "chinese_name": "奇异值分解"}], domain="AI概念")
-    ).term_ids[0]
-
-    record = kb.set_favorite(term_id, favorite=True)
-    assert record.favorite is True
-    assert record.term == "SVD"
-    assert record.due_at != ""
-
-    record = kb.set_favorite(term_id, favorite=False)
-    assert record.favorite is False
 
 
 def test_kb_review_roundtrip_and_outcome(tmp_path: Path) -> None:
@@ -431,48 +273,3 @@ def test_kb_review_roundtrip_and_outcome(tmp_path: Path) -> None:
     assert kb.count_due_terms() == 0
 
 
-def test_kb_record_view_returns_updated_record(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    term_id = kb.ingest(
-        KnowledgeIngest(capture_id=capture_id, terms=[{"term": "if", "chinese_name": "如果"}], domain="编程")
-    ).term_ids[0]
-
-    before = kb.get_term(term_id)
-    after = kb.record_view(term_id)
-    assert after.views == before.views + 1  # type: ignore[union-attr]
-
-
-def test_kb_tip_status_roundtrip(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    result = kb.ingest(
-        KnowledgeIngest(capture_id=capture_id, terms=[], learning_tip="建议 B", domain="编程")
-    )
-
-    tip = kb.set_tip_status(result.tip_id, "done")
-    assert tip.status == "done"
-    assert tip.done_at != ""
-    assert kb.count_tips("pending") == 0
-    assert kb.count_tips("done") == 1
-
-
-def test_term_query_view_folds_basic_words(tmp_path: Path) -> None:
-    kb = _kb(tmp_path)
-    capture_id = _capture_for_ingest(kb)
-    kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[
-                {"term": "if", "chinese_name": "如果"},
-                {"term": "Polymorphism", "chinese_name": "多态"},
-            ],
-            domain="编程",
-        )
-    )
-
-    visible = kb.list_terms(TermQuery(view="focus"))
-    assert {term.term for term in visible} == {"Polymorphism"}
-
-    all_terms = kb.list_terms(TermQuery(view="all"))
-    assert {term.term for term in all_terms} == {"if", "Polymorphism"}

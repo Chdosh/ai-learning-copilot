@@ -404,7 +404,6 @@ class FollowupWorker(QThread):
                 source_text=self.source_text,
                 question=self.question,
                 history=history,
-                mode=self.mode,
             ):
                 raw_response += chunk
                 sections = extract_stream_sections(raw_response)
@@ -490,30 +489,6 @@ class FollowupWorker(QThread):
             payload["partial_response"] = True
         self.status.emit("完成")
         self.completed.emit(payload)
-
-
-class SummaryWorker(QThread):
-    """Compress pasted text into a background-summary anchor (best effort)."""
-
-    completed = Signal(dict)
-
-    def __init__(self, source_text: str, settings: AppSettings, max_chars: int = 400) -> None:
-        super().__init__()
-        self.source_text = source_text
-        self.settings = settings
-        self.max_chars = max_chars
-
-    def run(self) -> None:
-        try:
-            summary = AIClient(self.settings).generate_summary(
-                self.source_text, max_chars=self.max_chars
-            )
-        except Exception as exc:
-            self.completed.emit({"error": f"生成背景要点失败: {exc}"})
-            return
-        self.completed.emit({"summary": summary})
-
-
 
 
 class UpdateCheckWorker(QThread):

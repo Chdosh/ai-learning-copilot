@@ -33,13 +33,7 @@ def _context_prefix(context_block: str) -> str:
     return f"学习上下文：\n{block}\n\n"
 
 
-def build_user_prompt(source_text: str, mode: str = "default", context_block: str = "") -> str:
-    mode_instruction = {
-        "default": "用自然中文简洁说明核心意思。",
-        "simple": "用更简单的中文说明，避免用新术语解释旧术语。",
-        "examples": "简洁说明核心意思；确有帮助时补充 1 个短例子。",
-    }.get(mode, "用自然中文简洁说明核心意思。")
-
+def build_user_prompt(source_text: str, context_block: str = "") -> str:
     return f"""{_context_prefix(context_block)}简洁解释下面的内容原文。
 
 规则：
@@ -70,7 +64,7 @@ def build_user_prompt(source_text: str, mode: str = "default", context_block: st
 }}
 
 解释风格：
-{mode_instruction}
+用自然中文简洁说明核心意思。
 
 原文：
 {source_text.strip()}
@@ -81,16 +75,8 @@ def build_followup_prompt(
     source_text: str,
     question: str,
     history: list[dict[str, str]] | None = None,
-    mode: str = "custom",
     context_block: str = "",
 ) -> str:
-    mode_instruction = {
-        "simple": "用更简单的中文直接回答。",
-        "examples": "直接回答；确有帮助时补充 1 个短例子。",
-        "default": "重新简洁回答核心问题。",
-        "custom": "按用户追问直接回答；用户要求详细时展开详细解释，不主动扩展无关内容。",
-    }.get(mode, "按用户追问直接回答；用户要求详细时展开详细解释，不主动扩展无关内容。")
-
     history_lines: list[str] = []
     for item in history or []:
         role = item.get("role", "")
@@ -126,7 +112,7 @@ def build_followup_prompt(
 }}
 
 回答风格：
-{mode_instruction}
+按用户追问直接回答；用户要求详细时展开详细解释，不主动扩展无关内容。
 
 原文：
 {source_text.strip()}

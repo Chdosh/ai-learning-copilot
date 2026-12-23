@@ -728,9 +728,6 @@ class KnowledgeBase:
             limit=query.limit,
         )
 
-    def count_tips(self, status: str = "pending") -> int:
-        return self.store._count_learning_tips(status=status)
-
     def set_tip_status(self, tip_id: int, status: str) -> LearningTip:
         self.store._set_learning_tip_status(tip_id, status)
         tip = self.store._get_learning_tip(tip_id)

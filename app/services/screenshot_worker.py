@@ -32,27 +32,51 @@ def _selection_to_physical(
     end: tuple[int, int],
     canvas_size: tuple[int, int],
     bounds: dict[str, int],
+    origin: tuple[int, int] | None = None,
 ) -> tuple[int, int, int, int]:
+    """把画布坐标的选区换算成屏幕坐标系里的抓取区域。
+
+    origin 是画布左上角在屏幕坐标系中的真实位置。macOS 会把无边框窗口
+    下移到菜单栏下方并右移几个像素，画布并不铺满 bounds；此时必须用实测
+    原点，否则选区会整体偏移（实测最大约 57px 纵向、5px 横向）。
+
+    origin 为 None 时沿用 bounds 原点，保持 Windows 既有行为不变。
+    """
     canvas_width = max(1, int(canvas_size[0]))
     canvas_height = max(1, int(canvas_size[1]))
-    scale_x = int(bounds["width"]) / canvas_width
-    scale_y = int(bounds["height"]) / canvas_height
+
+    bounds_left = int(bounds["left"])
+    bounds_top = int(bounds["top"])
+    bounds_width = max(1, int(bounds["width"]))
+    bounds_height = max(1, int(bounds["height"]))
+
+    if origin is None:
+        origin_x, origin_y = bounds_left, bounds_top
+        area_width, area_height = bounds_width, bounds_height
+    else:
+        origin_x, origin_y = int(origin[0]), int(origin[1])
+        # 画布尺寸本身就是它在屏幕坐标系中占据的范围
+        area_width, area_height = canvas_width, canvas_height
+
+    scale_x = area_width / canvas_width
+    scale_y = area_height / canvas_height
 
     logical_x1 = max(0, min(canvas_width, min(start[0], end[0])))
     logical_y1 = max(0, min(canvas_height, min(start[1], end[1])))
     logical_x2 = max(0, min(canvas_width, max(start[0], end[0])))
     logical_y2 = max(0, min(canvas_height, max(start[1], end[1])))
 
-    physical_x1 = math.floor(logical_x1 * scale_x)
-    physical_y1 = math.floor(logical_y1 * scale_y)
-    physical_x2 = math.ceil(logical_x2 * scale_x)
-    physical_y2 = math.ceil(logical_y2 * scale_y)
-    return (
-        int(bounds["left"]) + physical_x1,
-        int(bounds["top"]) + physical_y1,
-        physical_x2 - physical_x1,
-        physical_y2 - physical_y1,
-    )
+    physical_x1 = origin_x + math.floor(logical_x1 * scale_x)
+    physical_y1 = origin_y + math.floor(logical_y1 * scale_y)
+    physical_x2 = origin_x + math.ceil(logical_x2 * scale_x)
+    physical_y2 = origin_y + math.ceil(logical_y2 * scale_y)
+
+    # 裁剪到虚拟桌面，避免抓到屏幕之外的区域
+    left = max(bounds_left, physical_x1)
+    top = max(bounds_top, physical_y1)
+    right = min(bounds_left + bounds_width, physical_x2)
+    bottom = min(bounds_top + bounds_height, physical_y2)
+    return (left, top, max(0, right - left), max(0, bottom - top))
 
 
 def _wait_for_overlay_removal() -> None:
@@ -65,7 +89,8 @@ def _wait_for_overlay_removal() -> None:
     time.sleep(0.03)
 
 
-def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
+def _create_overlay(bounds: dict[str, int]):
+    """创建覆盖虚拟桌面的半透明选区遮罩，返回 (root, canvas)。"""
     import tkinter as tk
 
     root = tk.Tk()
@@ -81,6 +106,23 @@ def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
 
     canvas = tk.Canvas(root, highlightthickness=0, bg="black")
     canvas.pack(fill="both", expand=True)
+    return root, canvas
+
+
+def _canvas_origin(canvas) -> tuple[int, int] | None:
+    """macOS 上返回画布在屏幕坐标系中的实测原点，其他平台返回 None。"""
+    if sys.platform != "darwin":
+        return None
+    try:
+        return (int(canvas.winfo_rootx()), int(canvas.winfo_rooty()))
+    except Exception:
+        return None
+
+
+def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
+    import tkinter as tk
+
+    root, canvas = _create_overlay(bounds)
     state = {
         "start_x": 0,
         "start_y": 0,
@@ -153,6 +195,7 @@ def select_region(bounds: dict[str, int]) -> tuple[int, int, int, int] | None:
             (event.x, event.y),
             (canvas.winfo_width(), canvas.winfo_height()),
             bounds,
+            origin=_canvas_origin(canvas),
         )
         if region[2] >= 8 and region[3] >= 8:
             state["result"] = region

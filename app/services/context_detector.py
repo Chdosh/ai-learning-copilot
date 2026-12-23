@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from app.services.term_quality import PURE_STOPWORDS
+
 DOMAIN_KEYWORDS: dict[str, list[str]] = {
     "编程": [
         "代码", "函数", "变量", "编译", "接口", "报错", "bug", "error", "exception",
@@ -73,21 +75,8 @@ SCENE_KEYWORDS: dict[str, list[str]] = {
     ],
 }
 
-_STOPWORDS = {
-    "the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are",
-    "this", "that", "with", "as", "by", "at", "from", "be", "it", "its", "we",
-    "our", "you", "your", "he", "she", "they", "them", "his", "her", "their",
-    "about", "between", "into", "through", "during", "after", "before", "not",
-    "have", "has", "had", "was", "were", "been", "being", "do", "does", "did",
-    "can", "could", "will", "would", "should", "may", "might", "must", "which",
-    "who", "whom", "whose", "when", "where", "why", "how", "than", "then",
-    "also", "over", "under", "more", "most", "such", "some", "any", "each",
-    "both", "only", "very", "just", "still", "even", "well", "many", "much",
-    "的", "了", "是", "在", "和", "有", "与", "也", "就", "都", "而", "及", "或",
-    "一个", "我们", "你们", "他们", "这个", "那个", "这些", "那些", "通过", "关于",
-    "对于", "以及", "并且", "所以", "因为", "但是", "如果", "可以", "能够", "进行",
-    "使用", "其中", "本文", "该文",
-}
+# 复用术语治理的停用词表，避免两份表各自漂移（工作台关键词建议与术语过滤口径一致）。
+_STOPWORDS = PURE_STOPWORDS | {"for"}
 
 
 _ASCII_KEYWORD = re.compile(r"^[A-Za-z0-9_]+$")
@@ -143,29 +132,6 @@ def detect(text: str) -> dict[str, str]:
         "scene": detect_scene(text),
     }
 
-
-MIN_SUGGEST_LENGTH = 120
-
-
-def suggest_context(text: str) -> dict[str, object]:
-    """Suggest a learning context for a pasted longer text (suggestion only).
-
-    ``recommended`` is True only when the text is long enough and carries some
-    domain/scene signal, so short pastes and word-level input never trigger it.
-    """
-    stripped = (text or "").strip()
-    domain = detect_domain(stripped)
-    scene = detect_scene(stripped)
-    keywords = extract_keywords(stripped)
-    recommended = len(stripped) >= MIN_SUGGEST_LENGTH and (
-        domain != "其他" or scene != "通用"
-    )
-    return {
-        "domain": domain,
-        "scene": scene,
-        "keywords": keywords,
-        "recommended": recommended,
-    }
 
 
 def extract_keywords(text: str, limit: int = 8) -> list[str]:

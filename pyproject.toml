@@ -7,7 +7,8 @@ name = "ai-learning-copilot"
 dynamic = ["version"]
 description = "A fast desktop screenshot translator and AI learning assistant."
 readme = "README.md"
-requires-python = ">=3.10"
+# rapidocr-onnxruntime 1.4.x 全部要求 Python <3.13，3.13 无法安装
+requires-python = ">=3.10,<3.13"
 dependencies = [
   "PySide6>=6.6",
   "mss>=9.0",
@@ -17,7 +18,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ocr = []
 dev = [
   "pytest>=8.0",
 ]

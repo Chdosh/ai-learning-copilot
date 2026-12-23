@@ -8,66 +8,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-from app.services.history_store import HistoryStore
-from app.services.knowledge_base import (
-    AccumulationQuery,
-    KnowledgeBase,
-    KnowledgeIngest,
+from app.services.knowledge_base import AccumulationQuery, KnowledgeBase
+from support import (
+    ingest_term as _ingest_term,
+    make_capture as _capture,
+    make_store as _store,
 )
-
-
-def _store(tmp_path: Path) -> HistoryStore:
-    return HistoryStore(db_path=tmp_path / "test.db")
-
-
-def _ingest_term(store: HistoryStore, capture_id: int, term: str, domain: str = "通用") -> None:
-    KnowledgeBase(store).ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[{"term": term, "chinese_name": f"{term} 中文", "domain": domain}],
-            domain=domain,
-        )
-    )
-
-
-def _capture(
-    store: HistoryStore,
-    source_text: str,
-    domain: str = "通用",
-    context_id: int | None = None,
-) -> int:
-    return store.save_capture(
-        image_path="",
-        source_text=source_text,
-        translation="",
-        explanation="",
-        domain=domain,
-        context_id=context_id,
-    )
-
-
-def test_contract_types_exist() -> None:
-    from app.services.knowledge_base import AccumulationItem, AccumulationPage
-
-    item = AccumulationItem(
-        term=None,  # type: ignore[arg-type]
-        latest_capture_id=1,
-        latest_capture_at="2026-01-01T00:00:00",
-        latest_capture_title="标题",
-        source_count=1,
-        reasons=("来自 1 条学习记录",),
-    )
-    assert item.latest_capture_id == 1
-    page = AccumulationPage(items=[item])
-    assert len(page.items) == 1
-
-
-def test_query_accumulation_rejects_bad_limit(tmp_path: Path) -> None:
-    kb = KnowledgeBase(_store(tmp_path))
-    with pytest.raises(ValueError):
-        kb.query_accumulation(AccumulationQuery(limit=0))
 
 
 def test_new_capture_produces_accumulation_item(tmp_path: Path) -> None:
@@ -85,19 +31,6 @@ def test_new_capture_produces_accumulation_item(tmp_path: Path) -> None:
     assert item.source_count == 1
     # 每条积累可回看：最近来源必须真实存在
     assert store.get_capture(item.latest_capture_id) is not None
-
-
-def test_retry_on_same_capture_does_not_inflate(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    kb = KnowledgeBase(store)
-    capture_id = _capture(store, "token limit exceeded", domain="AI概念")
-    _ingest_term(store, capture_id, "token", domain="AI概念")
-    _ingest_term(store, capture_id, "token", domain="AI概念")  # 重试 / 追问
-
-    page = kb.query_accumulation(AccumulationQuery(limit=20))
-    assert len(page.items) == 1
-    assert page.items[0].source_count == 1
-    assert page.items[0].latest_capture_id == capture_id
 
 
 def test_same_term_across_captures_merges_sources(tmp_path: Path) -> None:

@@ -506,8 +506,6 @@ embedding 属于检索增强手段，不自动等于知识关系。
 |---|---|
 | `personal_knowledge_base_plan.md` | P1.5 学习页积累及后续边界的唯一当前方案 |
 | `knowledge_spine_design.md` | 已完成的数据脊柱设计与验收记录 |
-| `terms_knowledge_base_analysis.md` | 知识脊柱前的术语问题分析，历史背景 |
-| `learning_loop_analysis.md` | 知识脊柱前的闭环问题分析，历史背景 |
 | `ROADMAP.md` | 版本和阶段状态，不重复定义方案细节 |
 | `TODO.md` | 近期任务入口，不重复维护另一套路标 |
 

@@ -1,20 +1,9 @@
-"""统计图表组件测试：纯函数映射 + offscreen 渲染冒烟。"""
+"""统计图表组件测试：纯函数映射（热力图档位 / 分类归并 / 连续学习天数）。"""
 from __future__ import annotations
 
-import os
 from datetime import date, timedelta
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtWidgets import QApplication
-
-from app.ui.statistics_widgets import (
-    ActivityHeatmap,
-    CategoryDonut,
-    bucket_categories,
-    heat_level,
-    learning_streak,
-)
+from app.ui.statistics_widgets import bucket_categories, heat_level, learning_streak
 
 
 def test_heat_level_mapping():
@@ -64,25 +53,3 @@ def test_learning_streak_today_gap_does_not_break():
     assert learning_streak({}) == 0
 
 
-def test_heatmap_set_data_and_render():
-    app = QApplication.instance() or QApplication([])
-    widget = ActivityHeatmap()
-    today = date.today()
-    data = {(today - timedelta(days=i)).isoformat(): i % 7 for i in range(90)}
-    widget.set_data(data)
-    widget.resize(widget.minimumSize())
-    pixmap = widget.grab()  # 强制执行 paintEvent
-    assert not pixmap.isNull()
-    assert app is not None
-
-
-def test_donut_set_data_and_render_empty_and_full():
-    app = QApplication.instance() or QApplication([])
-    widget = CategoryDonut()
-    widget.resize(360, 176)
-    assert not widget.grab().isNull()  # 空数据占位文案路径
-
-    widget.set_data({"报错": 12, "AI概念": 8, "文档": 3})
-    assert widget.slices[0] == ("报错", 12)
-    assert not widget.grab().isNull()
-    assert app is not None

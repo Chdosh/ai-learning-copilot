@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QColor, QPainter, QPalette, QPen
-from PySide6.QtWidgets import QComboBox, QFrame, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QWidget
 
 # ---- 色板（clean 风格） ----
 PRIMARY = "#3B82F6"          # 主色
@@ -60,21 +60,6 @@ def button_qss(base: str = "#ffffff") -> str:
     QPushButton:hover {{ border-color: {PRIMARY}; color: {PRIMARY}; }}
     QPushButton:pressed {{ background: {PRIMARY_SOFT}; }}
     QPushButton:disabled {{ background: #f2f4f7; color: {DISABLED}; border-color: {BORDER}; }}
-    """
-
-
-def chip_qss() -> str:
-    """筛选 chips：胶囊、选中变主色。"""
-    return f"""
-    QPushButton {{
-        border: 1px solid {BORDER};
-        border-radius: {RADIUS_PILL};
-        padding: 3px 12px;
-        background: {CARD};
-        color: {TEXT_SECONDARY};
-    }}
-    QPushButton:hover {{ border-color: {PRIMARY}; color: {PRIMARY}; }}
-    QPushButton:checked {{ background: {PRIMARY}; color: #ffffff; border-color: {PRIMARY}; }}
     """
 
 

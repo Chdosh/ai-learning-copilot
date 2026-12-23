@@ -22,7 +22,27 @@ SHA256SUMS.txt
 
 预发布版本不会被自动更新选择。发布版本必须上传 `SHA256SUMS.txt`，否则客户端会停止更新并提示发布包不完整。
 
-## 构建与检查
+## 自动发布（GitHub Actions）
+
+`.github/workflows/release.yml` 在推送 `v*` tag 时触发；也可以用 workflow_dispatch 指定一个已存在的 tag 重跑或补传。
+
+流程：
+
+1. 校验 tag、`app.__version__` 与 `assets/version_info.txt` 三处版本一致；
+2. 在 windows-latest 上先跑全量测试；
+3. 用仓库现有 spec 构建主程序与独立更新器；
+4. `scripts/build_release.py` 组装 ZIP（只含两个 EXE、LICENSE.txt、使用说明.txt）、校验不含 `data/`，并生成 `SHA256SUMS.txt`；
+5. 上传构建产物，并创建或更新 GitHub Release（tag 含 `-` 时自动标记为预发布）。
+
+打包与校验逻辑由 `tests/test_build_release.py` 覆盖：包括更新客户端能否找到资源、校验 ZIP、读取 SHA256SUMS，以及独立更新器能否解包。因此发布包契约不依赖人工在 Windows 上核对。
+
+本地复跑打包与校验（不需要 Windows，只要目录里有两个 EXE）：
+
+~~~powershell
+python scripts/build_release.py --version 0.8.0 --dist dist --out release
+~~~
+
+## 手动构建与检查
 
 使用仓库现有的 PyInstaller spec：
 

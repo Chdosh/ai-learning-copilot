@@ -136,14 +136,10 @@ def is_newer_version(candidate: str, current: str = __version__) -> bool:
 @dataclass(frozen=True, slots=True)
 class UpdateInfo:
     version: str
-    tag_name: str
-    release_name: str
-    release_url: str
     download_url: str
     download_name: str
     checksum_url: str
     release_notes: str = ""
-    published_at: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,14 +219,10 @@ class ReleaseUpdateClient:
 
         return UpdateInfo(
             version=version,
-            tag_name=tag_name,
-            release_name=str(payload.get("name") or tag_name),
-            release_url=str(payload.get("html_url") or ""),
             download_url=download_url,
             download_name=str(package.get("name") or ""),
             checksum_url=checksum_url,
             release_notes=str(payload.get("body") or "").strip(),
-            published_at=str(payload.get("published_at") or ""),
         )
 
     def download(

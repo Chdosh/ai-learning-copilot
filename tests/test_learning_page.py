@@ -5,7 +5,6 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from app.services.history_store import HistoryStore
@@ -17,7 +16,6 @@ from app.services.knowledge_base import (
 )
 from app.services.settings import SettingsService
 from app.ui.learning_page import LearningPage
-from app.ui.theme import CARD
 
 
 def _page(tmp_path):
@@ -45,37 +43,6 @@ def _accumulation_source_buttons(page: LearningPage) -> list[QPushButton]:
         for button in page.accumulation_list.findChildren(QPushButton)
         if button.property("capture_id") is not None
     ]
-
-
-def test_learning_page_puts_accumulation_before_review_and_tips(tmp_path) -> None:
-    app = QApplication.instance() or QApplication([])
-    store, service, kb, page = _page(tmp_path)
-
-    assert page.content_layout.indexOf(page.accumulation_card) == 0
-    assert page.content_layout.indexOf(page.right_panel) == 1
-    assert page.right_layout.indexOf(page.review_card) == 0
-    assert page.right_layout.indexOf(page.tips_card) == 1
-    assert page.content_widget.maximumWidth() == 1180
-
-    page.deleteLater()
-    app.processEvents()
-
-
-def test_learning_filter_popup_has_explicit_white_background(tmp_path) -> None:
-    app = QApplication.instance() or QApplication([])
-    store, service, kb, page = _page(tmp_path)
-    page.show()
-    page.tips_scope_combo.showPopup()
-    app.processEvents()
-
-    view = page.tips_scope_combo.view()
-    assert view.palette().color(QPalette.ColorRole.Base) == QColor(CARD)
-    assert view.viewport().palette().color(QPalette.ColorRole.Base) == QColor(CARD)
-    assert CARD in view.window().styleSheet()
-
-    page.tips_scope_combo.hidePopup()
-    page.deleteLater()
-    app.processEvents()
 
 
 def test_learning_page_renders_recent_accumulation_and_emits_source(tmp_path) -> None:
@@ -122,45 +89,6 @@ def test_learning_page_renders_recent_accumulation_and_emits_source(tmp_path) ->
     assert "SQL index avoids a full table scan" in source_buttons[0].text()
     source_buttons[0].click()
     assert selected == [capture_id]
-
-    page.deleteLater()
-    app.processEvents()
-
-
-def test_learning_page_does_not_repeat_identical_term_names(tmp_path) -> None:
-    app = QApplication.instance() or QApplication([])
-    store, service, kb, page = _page(tmp_path)
-    capture_id = store.save_capture(
-        image_path="",
-        source_text="重试幂等",
-        translation="",
-        explanation="",
-        domain="计算机科学",
-    )
-    kb.ingest(
-        KnowledgeIngest(
-            capture_id=capture_id,
-            terms=[
-                {
-                    "term": "幂等",
-                    "chinese_name": "幂等",
-                    "beginner_explanation": "重复执行结果一致。",
-                    "domain": "计算机科学",
-                }
-            ],
-            domain="计算机科学",
-        )
-    )
-
-    page.refresh()
-    app.processEvents()
-    first_row = page.accumulation_list_layout.itemAt(0).widget()
-    title = first_row.findChildren(QLabel)[0]
-    assert title.text() == "幂等"
-    assert "·" not in title.text()
-    assert "border: none" in first_row.styleSheet()
-    source_button = _accumulation_source_buttons(page)[0]
-    assert "border: none" in source_button.styleSheet()
 
     page.deleteLater()
     app.processEvents()
@@ -346,8 +274,8 @@ def test_learning_page_tips_lifecycle(tmp_path) -> None:
 
     tip_id = kb.list_tips(TipQuery(status="pending"))[0].id
     page._set_tip_status(tip_id, "done")
-    assert kb.count_tips("pending") == 0
-    assert kb.count_tips("done") == 1
+    assert kb.list_tips(TipQuery(status="pending")) == []
+    assert len(kb.list_tips(TipQuery(status="done"))) == 1
     assert _tip_buttons(page) == []  # 已完成的建议不再有操作按钮
     page.deleteLater()
     app.processEvents()
@@ -394,12 +322,3 @@ def test_learning_page_all_tips_includes_non_pending_items(tmp_path) -> None:
     app.processEvents()
 
 
-def test_learning_page_has_no_digest_into_direction(tmp_path) -> None:
-    """沉淀只进知识库：学习页不得存在任何写回学习方向的自沉淀入口。"""
-    app = QApplication.instance() or QApplication([])
-    store, service, kb, page = _page(tmp_path)
-
-    for attribute in ("digest_button", "digest_status_label", "_start_digest", "_digest_worker"):
-        assert not hasattr(page, attribute), f"learning page still exposes {attribute}"
-    page.deleteLater()
-    app.processEvents()

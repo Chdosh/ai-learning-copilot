@@ -6,7 +6,7 @@
 >
 > 后续个人知识库唯一方案见 [personal_knowledge_base_plan.md](personal_knowledge_base_plan.md)。本文档继续作为底座设计与验收记录，不再定义后续 P1 / P2 / P3 的实现细节。
 > 范围：只处理术语、术语来源、学习建议与复习事实；不重建历史记录、会话、方向管理、AI 调用或 UI。
-> 相关文档：[terms_knowledge_base_analysis.md](terms_knowledge_base_analysis.md) 描述知识库目标能力，[learning_loop_analysis.md](learning_loop_analysis.md) 描述方向、建议与术语的闭环；本文只回答这些能力应建立在什么数据事实和模块 seam 之上。
+> 本文只回答这些能力应建立在什么数据事实和模块 seam 之上；知识库目标能力与闭环背景见 git 历史中的两份早期分析文档。
 
 ---
 

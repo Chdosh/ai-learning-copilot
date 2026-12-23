@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -260,10 +260,6 @@ class OverviewPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-
-        # The learning direction is global setup state, not part of this reading page.
-        self.direction_label = QLabel("")
-        self.direction_label.hide()
 
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
@@ -623,20 +619,7 @@ class OverviewPage(QWidget):
 
     def refresh(self) -> None:
         self.refresh_domain_filter()
-        self.refresh_direction_label()
         self.refresh_sessions()
-
-    def refresh_direction_label(self) -> None:
-        settings = self.settings_service.load()
-        name = "通用"
-        if settings.current_context_id is not None:
-            context = self.history_store.get_context(settings.current_context_id)
-            if context is not None:
-                name = context.name
-        else:
-            domain, scene = self.settings_service.get_quick_context()
-            name = f"{domain} · {scene}" if scene != "通用" else domain
-        self.direction_label.setText(f"学习方向 · {name}")
 
     def _on_time_filter_changed(self, index: int) -> None:
         self._active_filter = self.time_filter_combo.itemText(index)

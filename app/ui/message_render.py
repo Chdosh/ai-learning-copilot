@@ -26,10 +26,6 @@ DOC_STYLESHEET = (
     "font-size: 0.92em; white-space: pre-wrap; }"
     f"code {{ color: {TEXT}; background: {BORDER_LIGHT}; "
     "font-family: 'Cascadia Mono', Consolas, monospace; }"
-    ".source-block { margin: 0; padding: 8px 10px; "
-    f"background: {BORDER_LIGHT}; border-radius: 6px; "
-    "color: #4b5563; font-size: 0.92em; line-height: 1.35; "
-    "white-space: pre-wrap; }"
 )
 
 _CODE_SYNTAX = re.compile(
@@ -129,14 +125,6 @@ def split_lead(text: str) -> tuple[str, str]:
     if match:
         return match.group(1).strip(), match.group(2).strip()
     return normalized, ""
-
-
-def render_source_block(text: str) -> str:
-    """原文引用块：灰底、等宽偏好、整体一块（输入 vs 输出的视觉降级）。"""
-    if not text or not text.strip():
-        return '<div class="source-block">（无原文）</div>'
-    escaped = html.escape(compact_line_breaks(text).strip())
-    return f'<div class="source-block">{escaped}</div>'
 
 
 def render_lines(text: str, *, meta: bool = False) -> str:

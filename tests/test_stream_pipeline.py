@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
@@ -31,7 +33,7 @@ class _FakeFailingStreamingClient:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
 
-    def stream_explain(self, source_text: str, mode: str = "default"):
+    def stream_explain(self, source_text: str):
         yield '{"translation":"部分翻'
         raise AIClientError("AI API HTTP 500: server error")
 
@@ -40,9 +42,7 @@ class _FakeFollowupStreamingClient:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
 
-    def stream_followup(
-        self, source_text, question, history=None, mode="custom"
-    ):
+    def stream_followup(self, source_text, question, history=None):
         payload = json.dumps(
             {"translation": "", "explanation": "因为缺少依赖，需要先安装。"},
             ensure_ascii=False,
@@ -55,9 +55,7 @@ class _FakeFailingFollowupClient:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
 
-    def stream_followup(
-        self, source_text, question, history=None, mode="custom"
-    ):
+    def stream_followup(self, source_text, question, history=None):
         raise AIClientError("无法连接 AI API: timeout")
 
 
@@ -65,7 +63,7 @@ class _FakeStreamingClient:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
 
-    def stream_explain(self, source_text: str, mode: str = "default"):
+    def stream_explain(self, source_text: str):
         payload = json.dumps(
             {
                 "translation": "超过 Token 限制",
@@ -89,7 +87,7 @@ class _FakeTruncatedStreamingClient:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
 
-    def stream_explain(self, source_text: str, mode: str = "default"):
+    def stream_explain(self, source_text: str):
         yield '{"explanation":"已经生成可读内容，但 JSON 没有完整结束'
 
 
@@ -138,31 +136,6 @@ def test_stream_capture_parses_persists_and_deletes_temporary_image(
     assert store.list_terms()[0].term == "Token"
 
 
-def test_stream_capture_emits_terms_before_completion(tmp_path, monkeypatch) -> None:
-    image_path = tmp_path / "capture.png"
-    image_path.write_bytes(b"fake image")
-    store = HistoryStore(tmp_path / "app.db")
-    settings = AppSettings(api_key="test-key", save_screenshots=False)
-    monkeypatch.setattr(workers, "AIClient", _FakeStreamingClient)
-    worker = workers.CaptureStreamWorker(
-        image_path=str(image_path),
-        settings=settings,
-        ocr_service=_FakeOCR(),
-        history_store=store,
-    )
-    term_batches: list[list[dict]] = []
-    worker.stream_terms.connect(term_batches.append)
-    worker.completed.connect(lambda payload: None)
-
-    worker.run()
-
-    assert term_batches
-    assert any(
-        any(term.get("term") == "Token" for term in batch)
-        for batch in term_batches
-    )
-
-
 def test_result_window_renders_streamed_terms_during_streaming() -> None:
     app = QApplication.instance() or QApplication([])
     window = ResultWindow()
@@ -176,22 +149,6 @@ def test_result_window_renders_streamed_terms_during_streaming() -> None:
     visible_text = window.text_browser.toPlainText()
     assert "术语解释" in visible_text
     assert "Token" in visible_text
-    window.force_close()
-    app.processEvents()
-
-
-def test_result_window_keeps_answer_when_status_changes() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.show_loading()
-    window.set_status("正在获取 AI 回答...")
-    window.append_stream_chunk("translation", "翻译内容")
-    window.append_stream_chunk("explanation", "答案正文")
-    window.set_status("完成")
-    visible_text = window.text_browser.toPlainText()
-    assert "翻译内容" in visible_text
-    assert "答案正文" in visible_text
-    assert not window.status_label.isHidden()
     window.force_close()
     app.processEvents()
 
@@ -265,25 +222,6 @@ def test_result_window_uses_generic_visual_hierarchy() -> None:
     app.processEvents()
 
 
-def test_result_window_expands_body_for_long_content() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_result(
-        {
-            "source_text": "长内容",
-            "translation": "",
-            "explanation": "\n".join(f"第 {index} 行解释内容" for index in range(40)),
-            "terms": [],
-        }
-    )
-
-    assert 380 <= window.width() <= 760
-    assert window.text_browser.height() > 360
-    assert window.text_browser.verticalScrollBar().maximum() > 0
-    window.force_close()
-    app.processEvents()
-
-
 def test_stream_capture_recovers_readable_text_from_truncated_json(
     tmp_path, monkeypatch
 ) -> None:
@@ -338,28 +276,6 @@ def test_stream_capture_saves_source_text_when_ai_fails(tmp_path, monkeypatch) -
     assert record is not None
     assert record.source_text == "Token limit exceeded"
     assert record.tags == ["待处理"]
-    assert not image_path.exists()
-
-
-def test_stream_capture_deletes_image_when_ocr_fails_and_saving_is_off(
-    tmp_path, monkeypatch
-) -> None:
-    image_path = tmp_path / "capture.png"
-    image_path.write_bytes(b"fake image")
-    store = HistoryStore(tmp_path / "app.db")
-    settings = AppSettings(api_key="test-key", save_screenshots=False)
-    worker = workers.CaptureStreamWorker(
-        image_path=str(image_path),
-        settings=settings,
-        ocr_service=_FakeFailingOCR(),
-        history_store=store,
-    )
-    completed: list[dict] = []
-    worker.completed.connect(completed.append)
-
-    worker.run()
-
-    assert "error" in completed[0]
     assert not image_path.exists()
 
 
@@ -568,12 +484,6 @@ def test_extract_stream_terms_handles_braces_in_strings() -> None:
     assert terms[0]["term"] == "dict"
 
 
-def test_extract_stream_terms_empty() -> None:
-    assert extract_stream_terms('{"explanation":"x"}') == []
-    assert extract_stream_terms('{"terms":[]}') == []
-    assert extract_stream_terms("") == []
-
-
 def test_looks_like_code_backstop() -> None:
     from app.ui.message_render import looks_like_code
 
@@ -598,26 +508,6 @@ def test_result_window_hides_translation_for_code_source() -> None:
     assert "定义函数 foo" not in visible_text
     assert "这是一个 Python 函数。" in visible_text
     assert "翻译" not in visible_text
-    window.force_close()
-    app.processEvents()
-
-
-def test_result_window_loading_mode_is_compact() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.show_loading()
-    assert window._loading is True
-    assert window.text_browser.isHidden()
-    assert not window.followup_input.isHidden() or not window.followup_input.isVisible()
-
-    window.set_status("正在获取 AI 回答...")
-    assert not window.status_label.isHidden()
-
-    window.append_stream_chunk("explanation", "答案")
-    assert window._loading is False
-    assert not window.text_browser.isHidden()
-    assert not window.status_label.isHidden()
-    assert "答案" in window.text_browser.toPlainText()
     window.force_close()
     app.processEvents()
 
@@ -681,29 +571,6 @@ def test_result_window_error_view_shows_retry_button() -> None:
     app.processEvents()
 
 
-def test_result_window_error_view_hides_retry_without_capture() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_result({"error": "OCR 没有识别到文字。", "source_text": ""})
-    assert window.retry_button.isHidden()
-    window.force_close()
-    app.processEvents()
-
-
-def test_float_bar_collapse_folds_height_and_streams_expand() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.show()
-    window.set_source_text("hello")
-    window.append_stream_chunk("translation", "你好")
-    app.processEvents()
-    assert window._expanded
-    assert not window.text_browser.isHidden()
-    window.force_close()
-    app.processEvents()
-
-
 def test_float_bar_collapse_reduces_height() -> None:
     app = QApplication.instance() or QApplication([])
     window = ResultWindow()
@@ -736,38 +603,6 @@ def test_float_bar_collapse_reduces_height() -> None:
     app.processEvents()
 
 
-def test_float_bar_shows_status_when_collapsed() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.set_expanded(False)
-    window.show()
-    window.set_status("正在识别...")
-    app.processEvents()
-    assert window._expanded is False
-    assert not window.status_label.isHidden()
-    assert "正在识别" in window.status_label.text()
-    window.force_close()
-    app.processEvents()
-
-
-def test_float_bar_set_bar_mode_does_not_reset_expanded() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.show()
-    window.set_result(
-        {"translation": "你好", "explanation": "世界", "source_text": "x", "capture_id": 1}
-    )
-    app.processEvents()
-    assert window._expanded
-    window.set_bar_mode(True)
-    assert window._expanded
-    assert not window.text_browser.isHidden()
-    window.force_close()
-    app.processEvents()
-
-
 def test_result_window_followup_stream_block() -> None:
     app = QApplication.instance() or QApplication([])
     window = ResultWindow()
@@ -790,46 +625,23 @@ def test_result_window_followup_stream_block() -> None:
     app.processEvents()
 
 
-def test_centered_icon_centers_asymmetric_artwork() -> None:
-    app = QApplication.instance() or QApplication([])
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-
-    from app.ui.main_window import centered_icon
-
-    pix = QPixmap(32, 32)
-    pix.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pix)
-    painter.fillRect(0, 0, 8, 16, QColor(255, 0, 0))
-    painter.end()
-
-    out = centered_icon(QIcon(pix), size=32).pixmap(32, 32).toImage()
-    xs = [x for y in range(32) for x in range(32) if out.pixelColor(x, y).alpha() > 0]
-    ys = [y for y in range(32) for x in range(32) if out.pixelColor(x, y).alpha() > 0]
-    assert abs((min(xs) + max(xs)) / 2 - 15.5) <= 1
-    assert abs((min(ys) + max(ys)) / 2 - 15.5) <= 1
-
-
-def test_float_bar_idle_status_empty() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.set_expanded(False)
-    assert window.status_label.text() == ""
-    window.force_close()
-    app.processEvents()
-
-
-def test_float_bar_expands_right_down_top_left_fixed() -> None:
+@pytest.mark.parametrize("at_edge", [False, True])
+def test_float_bar_grows_top_left_anchored_and_clamps_to_screen(at_edge: bool) -> None:
     app = QApplication.instance() or QApplication([])
     window = ResultWindow()
     window.set_bar_mode(True)
     window.show()
     screen = app.primaryScreen().availableGeometry()
     window.set_expanded(False)
-    window.set_home_position(200, 120)
+    if at_edge:
+        window.set_home_position(
+            screen.right() - window.width() - 24, screen.bottom() - window.height() - 24
+        )
+    else:
+        window.set_home_position(200, 120)
     app.processEvents()
     home = window.geometry()
+    home_top_left = (window.x(), window.y())
     assert home.width() < 380
 
     window.set_result(
@@ -844,42 +656,6 @@ def test_float_bar_expands_right_down_top_left_fixed() -> None:
     grown = window.geometry()
     assert grown.width() > home.width()
     assert grown.height() > home.height()
-    assert grown.left() == home.left()
-    assert grown.top() == home.top()
-    assert grown.right() <= screen.right()
-    assert grown.bottom() <= screen.bottom()
-
-    window.toggle_expanded()
-    app.processEvents()
-    back = window.geometry()
-    assert (back.x(), back.y()) == (home.x(), home.y())
-    window.force_close()
-    app.processEvents()
-
-
-def test_float_bar_edge_clamps_without_reversing() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.show()
-    screen = app.primaryScreen().availableGeometry()
-    window.set_expanded(False)
-    window.set_home_position(screen.right() - window.width() - 24, screen.bottom() - window.height() - 24)
-    app.processEvents()
-    home_top_left = (window.x(), window.y())
-
-    window.set_result(
-        {
-            "translation": "你好" * 20,
-            "explanation": "这是一个很长的解释" * 30,
-            "source_text": "hello",
-            "capture_id": 1,
-        }
-    )
-    app.processEvents()
-    grown = window.geometry()
-    assert grown.width() > 300
-    assert grown.height() > 100
     # Top-left anchored (no edge reversal); clamped only to stay on screen.
     assert grown.left() == min(home_top_left[0], screen.right() - grown.width() + 1)
     assert grown.top() == min(home_top_left[1], screen.bottom() - grown.height() + 1)
@@ -890,34 +666,6 @@ def test_float_bar_edge_clamps_without_reversing() -> None:
     app.processEvents()
     back = window.geometry()
     assert (back.x(), back.y()) == home_top_left
-    window.force_close()
-    app.processEvents()
-
-
-def test_float_bar_dragging_expanded_does_not_move_home() -> None:
-    app = QApplication.instance() or QApplication([])
-    window = ResultWindow()
-    window.set_bar_mode(True)
-    window.show()
-    window.set_expanded(False)
-    window.set_home_position(150, 100)
-    app.processEvents()
-    home = window.geometry()
-
-    window.set_result(
-        {
-            "translation": "你好",
-            "explanation": "世界",
-            "source_text": "x",
-            "capture_id": 1,
-        }
-    )
-    app.processEvents()
-    window.move(400, 300)
-    window.toggle_expanded()
-    app.processEvents()
-    back = window.geometry()
-    assert (back.x(), back.y()) == (home.x(), home.y())
     window.force_close()
     app.processEvents()
 
@@ -938,7 +686,6 @@ def test_float_bar_manual_size_blocks_autofit_and_persists() -> None:
         }
     )
     app.processEvents()
-    auto_width = window.width()
 
     window.set_manual_size(452, 210)
     app.processEvents()

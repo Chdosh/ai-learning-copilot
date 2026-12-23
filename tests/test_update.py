@@ -81,9 +81,6 @@ def test_download_accepts_existing_filename_first_checksum_format(tmp_path) -> N
     package = _package_bytes()
     info = UpdateInfo(
         version="0.7.0",
-        tag_name="v0.7.0",
-        release_name="0.7.0",
-        release_url="https://example.test/release",
         download_url="https://example.test/app.zip",
         download_name="AI-Learning-Copilot-0.7.0-win-x64.zip",
         checksum_url="https://example.test/SHA256SUMS.txt",

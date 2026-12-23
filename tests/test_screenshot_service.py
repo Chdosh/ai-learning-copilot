@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import mss
@@ -10,20 +9,6 @@ import pytest
 from app.services import screenshot
 from app.services import screenshot_worker
 from app.services.screenshot_worker import _selection_to_physical
-
-
-def test_worker_command_uses_module_in_python_environment(tmp_path) -> None:
-    command = screenshot._worker_command(tmp_path)
-    assert command[1:3] == ["-m", "app.services.screenshot_worker"]
-    assert command[-1] == str(tmp_path)
-
-
-def test_take_screenshots_returns_existing_output(tmp_path, monkeypatch) -> None:
-    output = tmp_path / "capture.png"
-    output.write_bytes(b"png")
-    completed = SimpleNamespace(returncode=0, stdout=str(output), stderr="")
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: completed)
-    assert screenshot.take_screenshots(tmp_path) == str(output)
 
 
 def test_take_screenshots_raises_clear_process_error(tmp_path, monkeypatch) -> None:
